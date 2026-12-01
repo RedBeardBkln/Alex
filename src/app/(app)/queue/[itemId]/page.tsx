@@ -193,6 +193,10 @@ export default async function QueueItemPage({
             {isNew ? "New email" : "Email reply"} · {STATUS_LABEL[item.status]}
           </span>
           {isAi && <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">AI draft</span>}
+          {/* QR1: started from a quick reply template (stays after an Edit). */}
+          {item.origin === "template" && (
+            <span className="rounded-full border border-[var(--border)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">Quick reply</span>
+          )}
         </p>
         {isAi && <p className="mt-1 font-medium">Written by AI (Opus 5.5); check every line before approving.</p>}
         <dl className="mt-3 grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2">

@@ -7,6 +7,7 @@ import { audit } from "@/lib/audit";
 import { lockAccountForWrite } from "@/lib/db-locks";
 import { MAX_BODY_CHARS, isValidSubject, replySubject, replyThreading } from "@/lib/gmail/compose";
 import { enqueueOutbound } from "@/lib/gmail/store";
+import { getTemplate } from "@/lib/quick-replies/templates";
 import { currentSignature, signatureSnapshot, type SignatureSnapshot } from "@/lib/signatures/store";
 import { extractAddresses, MAX_RECIPIENTS, parseRecipientInput, replyDefaults, replyToDiffers, type ParentHeaders } from "./addresses";
 import { contentHash, emailSendPayload, isNewMessage, quoteText, type EmailSendPayload } from "./payload";
@@ -33,6 +34,12 @@ export const EMAIL_SEND = "email.send" as const;
 export const MARK_NOT_SENT_AFTER_MS = 30 * 60_000;
 /** An `executing` item older than this is treated as stuck by the reconciler. */
 export const STUCK_EXECUTING_MS = 10 * 60_000;
+
+/**
+ * Quick replies (QR1): how an item was started (the `approval_items.origin` column). Not the HTTP
+ * Origin header, which is approvals/origin.ts. Never posted by a form: only code chooses it.
+ */
+export type ApprovalOrigin = NonNullable<ApprovalItem["origin"]>;
 
 /** Statuses an owner can still edit, approve or cancel. */
 const OPEN: ApprovalItem["status"][] = ["pending", "failed"];
@@ -216,8 +223,15 @@ export function buildEmailPayload(
 /**
  * Creates a pending `email.send` reply. The sending account is the thread's account (never taken
  * from the form), and the threading headers come from the stored parent. Nothing is sent.
+ * `origin` (QR1) is set only by code (proposeAiReply, proposeTemplateReply); Server Actions never
+ * pass it. It is stored and audited when non-null, and isn't part of the payload or the hash.
  */
-export async function proposeReply(ex: Executor, input: ReplyInput, source: ApprovalItem["source"] = "owner"): Promise<{ ok: true; itemId: string } | { ok: false; error: InputError }> {
+export async function proposeReply(
+  ex: Executor,
+  input: ReplyInput,
+  source: ApprovalItem["source"] = "owner",
+  origin: ApprovalOrigin | null = null,
+): Promise<{ ok: true; itemId: string } | { ok: false; error: InputError }> {
   const ctx = await replyContext(ex, input.userId, input.threadId, input.parentMessageId);
   if (!ctx) return { ok: false, error: "not_found" };
   if (ctx.account.provider !== "google") return { ok: false, error: "account_not_google" };
@@ -246,6 +260,7 @@ export async function proposeReply(ex: Executor, input: ReplyInput, source: Appr
         userId: input.userId,
         kind: EMAIL_SEND,
         source,
+        origin,
         status: "pending",
         accountId: ctx.account.id,
         threadId: ctx.thread.id,
@@ -263,7 +278,15 @@ export async function proposeReply(ex: Executor, input: ReplyInput, source: Appr
         userId: input.userId,
         accountId: ctx.account.id,
         action: "approval.proposed",
-        detail: { itemId: row!.id, kind: EMAIL_SEND, source, recipients: payload.to.length + payload.cc.length, signature: !!payload.signature },
+        detail: {
+          itemId: row!.id,
+          kind: EMAIL_SEND,
+          source,
+          recipients: payload.to.length + payload.cc.length,
+          signature: !!payload.signature,
+          // QR1: only when set, so typed replies keep exactly the detail they had.
+          ...(origin ? { origin } : {}),
+        },
       },
       tx,
     );
@@ -438,7 +461,53 @@ export async function proposeAiReply(
       includeQuote: true,
     },
     "ai",
+    "ai_draft",
   );
+}
+
+/**
+ * Quick replies (QR1, plan A.6): the only entry point for a template click. The form posts three
+ * ids and nothing else; the body is the stored template's text, read here by the user's id. The
+ * account is the thread's, the recipients are the code-computed Reply default (Reply-To if present,
+ * otherwise From; for the owner's own sent message, its original To), no Cc, the default "Re:"
+ * subject, and the quote is included. It goes through proposeReply, so the item gets the account's
+ * current signature and the same validation as a typed reply, and stays `pending` until approved.
+ */
+export async function proposeTemplateReply(
+  ex: Executor,
+  input: { userId: string; threadId: string; parentMessageId: string; templateId: string },
+): Promise<{ ok: true; itemId: string } | { ok: false; error: InputError | "template_not_found" }> {
+  const template = await getTemplate(ex, input.userId, input.templateId);
+  if (!template) return { ok: false, error: "template_not_found" };
+  const ctx = await replyContext(ex, input.userId, input.threadId, input.parentMessageId);
+  if (!ctx) return { ok: false, error: "not_found" };
+  const d = replyFormDefaults(ctx, "reply");
+  return proposeReply(
+    ex,
+    {
+      userId: input.userId,
+      threadId: input.threadId,
+      parentMessageId: ctx.parent.id,
+      to: d.to.join(", "),
+      cc: "",
+      subject: d.subject,
+      bodyText: template.body,
+      includeQuote: true,
+    },
+    "owner",
+    "template",
+  );
+}
+
+/** True if the thread exists and is the user's (and its account is still connected). One row. */
+export async function threadIsOwn(ex: Executor, userId: string, threadId: string): Promise<boolean> {
+  const [row] = await ex
+    .select({ id: mailThreads.id })
+    .from(mailThreads)
+    .innerJoin(connectedAccounts, eq(connectedAccounts.id, mailThreads.accountId))
+    .where(and(eq(mailThreads.id, threadId), eq(mailThreads.userId, userId), eq(connectedAccounts.userId, userId)))
+    .limit(1);
+  return !!row;
 }
 
 export type EditInput = {
@@ -924,7 +993,7 @@ export const QUEUE_TABS = {
 } as const satisfies Record<string, ApprovalItem["status"][]>;
 export type QueueTab = keyof typeof QUEUE_TABS;
 
-export type QueueRow = Pick<ApprovalItem, "id" | "kind" | "status" | "source" | "payload" | "createdAt" | "updatedAt"> & {
+export type QueueRow = Pick<ApprovalItem, "id" | "kind" | "status" | "source" | "origin" | "payload" | "createdAt" | "updatedAt"> & {
   accountEmail: string | null;
   accountLabel: "personal" | "business" | null;
 };
@@ -936,6 +1005,7 @@ export async function listItems(ex: Executor, userId: string, tab: QueueTab, lim
       kind: approvalItems.kind,
       status: approvalItems.status,
       source: approvalItems.source,
+      origin: approvalItems.origin,
       payload: approvalItems.payload,
       createdAt: approvalItems.createdAt,
       updatedAt: approvalItems.updatedAt,

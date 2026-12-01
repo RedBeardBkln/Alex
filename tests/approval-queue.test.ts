@@ -810,6 +810,7 @@ describe.skipIf(!testDbUrl)("approval queue (Postgres + fake Gmail)", () => {
     const enums = await database.execute(sql`select t.typname, array_agg(e.enumlabel order by e.enumsortorder) as labels from pg_type t join pg_enum e on e.enumtypid = t.oid where t.typname like 'approval_%' group by t.typname order by t.typname`);
     expect(enums.map((r) => [r.typname, r.labels])).toEqual([
       ["approval_kind", ["email.send"]],
+      ["approval_origin", ["template", "ai_draft", "ai_suggestion"]], // added by 0007 (quick replies QR1)
       ["approval_source", ["owner", "ai"]], // "ai" added by 0003 (Phase 2c)
       ["approval_status", ["pending", "approved", "executing", "succeeded", "failed", "unknown", "rejected", "cancelled"]],
     ]);

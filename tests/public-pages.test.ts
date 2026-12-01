@@ -235,7 +235,8 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy has the owner-approved signature sentences (phase email-signatures, plan 9.1, Round 2)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-11-27");
+    // QR1 (quick-replies 01a Round 2) moved the date on; the signature sentences below are unchanged.
+    expect(site.LAST_UPDATED).toBe("2026-12-01");
     expect(t).toContain(
       "reads the signature set in Gmail's settings for each connected address (every 5 minutes) and adds a plain-text copy of it to every email Alex sends: its text, with link addresses written out, but no images or formatting;",
     );
@@ -245,6 +246,21 @@ describe("public pages render static content with no session or database", () =>
       "along with any instruction the owner types. Alex doesn't send its stored copy of the owner's signature; a signature that is part of a message in the conversation (including emails Alex sent) is sent as part of that text.",
     );
     expect(t).toContain("and all of that account's stored mail, AI results, approval-queue items and signature copy. Tasks stay:");
+  });
+
+  it("/privacy has the owner-approved quick-reply templates bullet (quick-replies QR1, A.9, Round 2)", () => {
+    const t = text.privacy!;
+    expect(site.LAST_UPDATED).toBe("2026-12-01");
+    expect(t).toContain(
+      "quick-reply templates the owner writes (a title and the reply text). They aren't tied to a connected account, so disconnecting an account doesn't delete them; they stay until the owner deletes them;",
+    );
+    // The bullet sits between the tasks bullet and the AI usage log bullet; the Disconnect paragraph is unchanged.
+    const tasks = t.indexOf("tasks the owner writes:");
+    const qr = t.indexOf("quick-reply templates the owner writes");
+    const usage = t.indexOf("a usage log of AI calls");
+    expect(tasks).toBeGreaterThan(0);
+    expect(qr).toBeGreaterThan(tasks);
+    expect(usage).toBeGreaterThan(qr);
   });
 
   it("/about says the signature is added (phase email-signatures, plan 9.3, Q-A)", () => {

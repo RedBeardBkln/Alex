@@ -317,6 +317,12 @@ export const approvalStatus = pgEnum("approval_status", [
   "cancelled",
 ]);
 export const approvalSource = pgEnum("approval_source", ["owner", "ai"]);
+/**
+ * Quick replies (QR1): how an item was started. `template`: a quick-reply template click (source
+ * owner); `ai_draft`: an Opus draft (source ai); `ai_suggestion`: reserved for QR2's AI suggestions
+ * (source ai). Not the HTTP Origin header (that is approvals/origin.ts). Not part of the content hash.
+ */
+export const approvalOrigin = pgEnum("approval_origin", ["template", "ai_draft", "ai_suggestion"]);
 
 export const approvalItems = pgTable(
   "approval_items",
@@ -360,6 +366,8 @@ export const approvalItems = pgTable(
      * approve, cleared by edit. A count only, never addresses.
      */
     newRecipientCount: integer("new_recipient_count"),
+    /** Quick replies (QR1): how the item was started; written at propose time, never edited. NULL for typed items and legacy rows. */
+    origin: approvalOrigin("origin"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -375,6 +383,14 @@ export const approvalItems = pgTable(
     check(
       "approval_items_new_message_shape_chk",
       sql`${t.kind} <> 'email.send' OR ${t.payload}->'threading' <> 'null'::jsonb OR (${t.threadId} IS NULL AND ${t.parentMessageId} IS NULL)`,
+    ),
+    // Quick replies (QR1): a template item is the owner's; an AI origin is only on an AI item.
+    // `source` is compared as text: on a fresh database the migrator applies every migration in one
+    // transaction, and 0003 adds 'ai' to approval_source with ADD VALUE, which can't be used as an
+    // enum literal until committed (SQLSTATE 55P04).
+    check(
+      "approval_items_origin_source_chk",
+      sql`${t.origin} IS NULL OR (${t.origin} = 'template' AND ${t.source}::text = 'owner') OR (${t.origin} IN ('ai_draft', 'ai_suggestion') AND ${t.source}::text = 'ai')`,
     ),
   ],
 );
@@ -579,6 +595,34 @@ export const accountSignatures = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------------------------
+// Quick replies (QR1): reply templates the owner writes on /settings. One set for every account
+// (no account FK), so a Disconnect leaves them; deleted only by the owner (or with the user).
+// Ordered by position, created_at, id; every write is serialised per user (lib/quick-replies).
+// ---------------------------------------------------------------------------------------------
+
+export const replyTemplates = pgTable(
+  "reply_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    position: integer("position").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Not unique: a swap of two positions would violate a non-deferrable unique index mid-statement.
+    index("reply_templates_user_position_idx").on(t.userId, t.position),
+    check("reply_templates_title_len_chk", sql`char_length(${t.title}) BETWEEN 1 AND 60`),
+    check("reply_templates_body_len_chk", sql`char_length(${t.body}) BETWEEN 1 AND 2000`),
+    check("reply_templates_position_chk", sql`${t.position} >= 0`),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type ConnectedAccount = typeof connectedAccounts.$inferSelect;
 export type MailSyncState = typeof mailSyncState.$inferSelect;
@@ -591,3 +635,4 @@ export type MailTriage = typeof mailTriage.$inferSelect;
 export type AiCall = typeof aiCalls.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type AccountSignature = typeof accountSignatures.$inferSelect;
+export type ReplyTemplate = typeof replyTemplates.$inferSelect;
