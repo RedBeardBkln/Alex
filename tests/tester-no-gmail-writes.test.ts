@@ -73,11 +73,116 @@ describe("Phase 2b: exactly one Gmail send path, behind the approval executor", 
     for (const [name, first] of exported) expect(first, name).toMatch(/^(const user = await guard\(\);|await simpleAction\()/);
     expect(actions).toMatch(/async function simpleAction\([^)]*\)[^{]*\{\n\s*const user = await guard\(\);/);
     expect(actions).toMatch(/async function guard\(\) \{\n\s*const user = await requireUser\(\);\n\s*if \(!isAllowedOrigin\(\(await headers\(\)\)\.get\("origin"\), env\(\)\.APP_URL\)\) throw new ForbiddenOriginError\(\);/);
-    // The only other Server Action module doesn't touch approvals.
-    const other = sources.filter((s) => /^["']use server["']/m.test(s.text) && s.file !== "app/(app)/queue/actions.ts");
-    for (const o of other) expect(code(o.text), o.file).not.toMatch(/approvals\//);
+    // QR1 (tester, quick-replies round 1): narrowed from "no other Server Action module mentions
+    // approvals/" to the rule's intent, see serverActionApprovalProblems below.
+    expect(serverActionApprovalProblems(sources)).toEqual([]);
+  });
+
+  it("QR1: the narrowed Server Action rule still fails on approve/claim/execute/send reachability (positive controls)", () => {
+    const qr = sources.find((s) => s.file === QR_ACTIONS)!;
+    expect(qr, "quick-reply-actions.ts exists").toBeTruthy();
+    const imp = 'import { proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";';
+    expect(qr.text.includes(imp)).toBe(true);
+    const withText = (text: string) => serverActionApprovalProblems([...sources.filter((s) => s.file !== QR_ACTIONS), { file: QR_ACTIONS, text }]);
+    const mutants: Record<string, string> = {
+      "approveItem added to the import": qr.text.replace(imp, 'import { approveItem, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";'),
+      "claimItem aliased to an allowed-looking name": qr.text.replace(imp, 'import { claimItem as proposeX, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";'),
+      "type-only import of recordOutcome": qr.text.replace(imp, `${imp}\nimport type { recordOutcome } from "@/lib/approvals/service";`),
+      "namespace import of service": qr.text.replace(imp, `${imp}\nimport * as svc from "@/lib/approvals/service";`),
+      "static import of approvals/execute": qr.text.replace(imp, `${imp}\nimport { approveAndSend } from "@/lib/approvals/execute";`),
+      "static import of approvals/runtime": qr.text.replace(imp, `${imp}\nimport { approvalExecutorDeps } from "@/lib/approvals/runtime";`),
+      "dynamic import of approvals/execute": qr.text.replace("const result = await", 'await import("@/lib/approvals/execute");\n  const result = await'),
+      "re-export of approveItem": `${qr.text}\nexport { approveItem } from "@/lib/approvals/service";`,
+      "relative import of the executor": qr.text.replace(imp, `${imp}\nimport { executeClaimed } from "../../../../lib/approvals/execute";`),
+      "gmail/send imported": qr.text.replace(imp, `${imp}\nimport { sendRawMessage } from "@/lib/gmail/send";`),
+      "editItem called by name": qr.text.replace("const result = await", "void editItem;\n  const result = await"),
+      "guard not first": qr.text.replace("const user = await requireActionUser();", "const pre = formData.get(\"x\");\n  const user = await requireActionUser();"),
+      "guard removed": qr.text.replace("const user = await requireActionUser();", "const user = { id: \"x\" };"),
+    };
+    for (const [name, text] of Object.entries(mutants)) {
+      expect(text, `${name}: mutant differs`).not.toBe(qr.text);
+      expect(withText(text).length, name).toBeGreaterThan(0);
+    }
+    // A brand-new Server Action module that imports an approve function fails too.
+    const extra = { file: "app/(app)/other/actions.ts", text: '"use server";\nimport { approveItem } from "@/lib/approvals/service";\nexport async function x(formData: FormData) {\n  const user = await requireActionUser();\n}\n' };
+    expect(serverActionApprovalProblems([...sources, extra]).length).toBeGreaterThan(0);
+    // And the propose-side functions must not reach approve/claim/execute/send themselves.
+    const svc = sources.find((s) => s.file === "lib/approvals/service.ts")!;
+    const bad = svc.text.replace("  const d = replyFormDefaults(ctx, \"reply\");\n  return proposeReply(", "  const d = replyFormDefaults(ctx, \"reply\");\n  await claimItem(ex, input.userId, \"x\");\n  return proposeReply(");
+    expect(bad).not.toBe(svc.text);
+    expect(serverActionApprovalProblems([...sources.filter((s) => s.file !== svc.file), { file: svc.file, text: bad }]).length).toBeGreaterThan(0);
   });
 });
+
+const QR_ACTIONS = "app/(app)/inbox/[threadId]/quick-reply-actions.ts";
+/** Propose-side names a non-queue Server Action may import from approvals/service (QR1 plan A.6). */
+const PROPOSE_SIDE = new Set(["proposeTemplateReply", "threadIsOwn"]);
+/** Anything that approves, claims, executes, sends, edits or settles an item. */
+const APPROVE_SIDE = [
+  "approveItem", "claimItem", "approveAndSend", "executeClaimed", "recordOutcome", "approvalExecutorDeps", "approvalReconcileDeps",
+  "sendRawMessage", "editItem", "rejectItem", "cancelItem", "markNotSent", "markReconciledSent", "markStuckUnknown", "reconcileApprovals",
+];
+const mentions = (text: string, name: string) => new RegExp(`(^|[^A-Za-z0-9_$])${name}([^A-Za-z0-9_$]|$)`).test(text);
+
+/**
+ * Phase 2b's rule (AC 9) said no Server Action module other than queue/actions.ts mentions
+ * `approvals/`, so the only actions that touch approval items are the guarded queue ones and only
+ * approveItemAction reaches the executor. QR1's template click must propose from another module
+ * (plan A.6), so the rule is narrowed to its intent, and it is an allowlist, not a denylist:
+ * - a non-queue "use server" module may mention `approvals/` only in a static named import from
+ *   `@/lib/approvals/service`, of propose-side names only (no namespace, default, dynamic,
+ *   re-export or relative import, and no other approvals module);
+ * - it never names an approve/claim/execute/send/edit/settle function or `gmail/send`;
+ * - every exported action in such a module starts with `const user = await requireActionUser();`;
+ * - the allowed functions (and what they call in service.ts) never name an approve-side function.
+ */
+function serverActionApprovalProblems(list: { file: string; text: string }[]): string[] {
+  const problems: string[] = [];
+  const others = list.filter((s) => /^["']use server["']/m.test(s.text) && s.file !== "app/(app)/queue/actions.ts");
+  for (const o of others) {
+    const c = code(o.text);
+    const total = (c.match(/approvals\//g) ?? []).length;
+    let allowed = 0;
+    for (const m of c.matchAll(/import\s+(type\s+)?\{([^}]*)\}\s*from\s*["']([^"']+)["']\s*;?/g)) {
+      if (!m[3]!.includes("approvals/")) continue;
+      if (m[3] !== "@/lib/approvals/service" || m[1]) {
+        problems.push(`${o.file}: import from ${m[3]}${m[1] ? " (type)" : ""}`);
+        continue;
+      }
+      const names = m[2]!.split(",").map((n) => n.trim()).filter(Boolean).map((n) => n.replace(/^type\s+/, "").split(/\s+as\s+/)[0]!.trim());
+      const off = names.filter((n) => !PROPOSE_SIDE.has(n));
+      if (off.length > 0) problems.push(`${o.file}: imports ${off.join(",")} from approvals/service`);
+      else allowed += 1;
+    }
+    if (total !== allowed) problems.push(`${o.file}: ${total - allowed} approvals/ reference(s) outside an allowed import`);
+    for (const n of APPROVE_SIDE) if (mentions(c, n)) problems.push(`${o.file}: names ${n}`);
+    if (/gmail\/send/.test(c)) problems.push(`${o.file}: names gmail/send`);
+    if (total > 0) {
+      if (!/import\s*\{\s*requireActionUser\s*\}\s*from\s*["'][./]*action-guard["']/.test(c)) problems.push(`${o.file}: no requireActionUser import`);
+      const exported = [...c.matchAll(/export async function (\w+)\([^)]*\)[^{]*\{\n\s*([^\n]+)/g)];
+      if (exported.length === 0) problems.push(`${o.file}: no exported action found`);
+      for (const e of exported) if (e[2]!.trim() !== "const user = await requireActionUser();") problems.push(`${o.file}: ${e[1]} doesn't start with the guard`);
+      if (/export\s+(const|let|var|default|\{)/.test(c)) problems.push(`${o.file}: non-function export`);
+    }
+  }
+  // The allowed propose-side path itself: these service.ts functions must not name approve-side code.
+  const svc = list.find((s) => s.file === "lib/approvals/service.ts");
+  if (!svc) problems.push("service.ts missing");
+  else {
+    const c = code(svc.text);
+    for (const fn of ["proposeTemplateReply", "threadIsOwn", "proposeReply", "replyContext", "replyFormDefaults", "buildEmailPayload"]) {
+      const at = c.indexOf(`export async function ${fn}(`) >= 0 ? c.indexOf(`export async function ${fn}(`) : c.indexOf(`export function ${fn}(`);
+      if (at < 0) {
+        problems.push(`service.ts: ${fn} not found`);
+        continue;
+      }
+      const rest = c.slice(at);
+      const body = rest.slice(0, rest.indexOf("\n}\n") + 2);
+      for (const n of APPROVE_SIDE) if (mentions(body, n)) problems.push(`service.ts: ${fn} names ${n}`);
+    }
+  }
+  return problems;
+}
 
 describe("no Gmail write paths (AC 15, narrowed for 2b's one approved send)", () => {
   it("no modify, batchModify, trash, untrash, delete, import, insert, drafts, labels or threads endpoints anywhere", () => {

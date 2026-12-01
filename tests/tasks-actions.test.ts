@@ -112,7 +112,10 @@ beforeEach(() => {
 
 describe("every task and settings action requires sign-in and the app's Origin (AC-S-1)", () => {
   it("covers every exported action", () => {
-    expect([...Object.keys(tasks), ...Object.keys(settings)].sort()).toEqual(ACTIONS.map(([n]) => n).sort());
+    // QR1: the quick-reply template actions in settings/actions.ts are covered by tests/quick-replies-actions.test.ts.
+    const QR1 = ["createTemplateAction", "updateTemplateAction", "deleteTemplateAction", "moveTemplateAction"];
+    expect(Object.keys(settings).filter((n) => QR1.includes(n)).sort()).toEqual([...QR1].sort());
+    expect([...Object.keys(tasks), ...Object.keys(settings).filter((n) => !QR1.includes(n))].sort()).toEqual(ACTIONS.map(([n]) => n).sort());
   });
   for (const [name, action, make] of ACTIONS) {
     it(name, async () => {

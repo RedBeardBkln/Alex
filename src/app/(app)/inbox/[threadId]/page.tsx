@@ -5,11 +5,14 @@ import { db } from "@/db";
 import { replyContext, replyFormDefaults } from "@/lib/approvals/service";
 import { getThreadView, latestThreadTriage, type ThreadView } from "@/lib/gmail/store";
 import { currentSignature } from "@/lib/signatures/store";
+import { listTemplates } from "@/lib/quick-replies/templates";
+import { quickReplyParentId } from "@/lib/quick-replies/view";
 import { requireUser } from "@/lib/session";
 import { LocalTime } from "../../../local-time";
 import { MessageBody } from "./message-body";
 import { ReplyForm } from "./reply-form";
 import { AiPanel } from "./ai-panel";
+import { QuickReplies } from "./quick-replies";
 import { aiConfigured } from "@/lib/ai-ledger/config";
 import { capState } from "@/lib/ai-ledger/ledger";
 import { effectiveZone } from "@/lib/tasks/time";
@@ -35,11 +38,11 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ threadId: string }>;
-  searchParams: Promise<{ remote?: string; reply?: string; error?: string; ai_error?: string; ai_triage?: string; task?: string; task_error?: string }>;
+  searchParams: Promise<{ remote?: string; reply?: string; error?: string; ai_error?: string; ai_triage?: string; task?: string; task_error?: string; qr_error?: string }>;
 }) {
   const user = await requireUser();
   const { threadId } = await params;
-  const { remote, reply, error, ai_error: aiError, ai_triage: aiTriage, task, task_error: taskError } = await searchParams;
+  const { remote, reply, error, ai_error: aiError, ai_triage: aiTriage, task, task_error: taskError, qr_error: qrError } = await searchParams;
   if (!z.uuid().safeParse(threadId).success) notFound();
   const view = await getThreadView(db(), user.id, threadId);
   if (!view) notFound();
@@ -53,11 +56,14 @@ export default async function ThreadPage({
   const taskMode = task === "1";
   const zone = effectiveZone(user).zone;
   const taskErrorText = taskMode && typeof taskError === "string" ? taskErrorMessage(taskError, zone) : null;
-  const [triage, draftCap, signature] = await Promise.all([
+  // QR1: quick replies answer the newest visible message, the one replyContext picks by default.
+  const qrParentId = quickReplyParentId(visible);
+  const [triage, draftCap, signature, templates] = await Promise.all([
     latestThreadTriage(db(), user.id, threadId),
     configured ? capState(db(), user.id, "draft", new Date()) : Promise.resolve({ capped: false as const }),
     // Phase email-signatures: the reply form's preview of the account's stored signature.
     ctx ? currentSignature(db(), user.id, ctx.account.id) : Promise.resolve(null),
+    qrParentId ? listTemplates(db(), user.id) : Promise.resolve([]),
   ]);
 
   return (
@@ -142,6 +148,8 @@ export default async function ThreadPage({
           </form>
         </div>
       )}
+
+      {qrParentId && <QuickReplies threadId={view.thread.id} parentMessageId={qrParentId} templates={templates} error={qrError} />}
     </div>
   );
 }

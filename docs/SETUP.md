@@ -492,3 +492,37 @@ These are the only proof of the parts that couldn't be tested without Gmail.
 - **(c) Changes reach Alex.** Change the signature in Gmail. Within about 5 minutes the Accounts page shows the new text (longer while a backfill, resync or re-render is using each sync run's whole time budget: those runs skip the read and keep the last copy), and an item that was waiting for approval from before the change shows "Your Gmail signature has changed since this was saved". Edit and save it to use the new one.
 
 Items that were already in the queue before this change have no signature and are sent without one; their page says so, and editing and saving one adds the current signature.
+
+## 16. Quick replies (QR1)
+
+Quick replies are short reply templates you write on **Settings**; on a conversation, one click saves a normal reply for your approval (see "Quick replies (QR1)" in `docs/ARCHITECTURE.md`). They live in Alex's own database: there's no new Google scope, no reconnect, no new environment variable or secret, no Google Cloud Console step, and nothing new is sent to Claude.
+
+### 16.1 Database migration (before merging)
+
+**Run this before merging to `main`.** The new code reads and writes the new `approval_items.origin` column and the new table, so until the migration is applied these fail: saving any reply, AI draft or new email; the queue list and every queue item page (and so approving, editing, rejecting and cancelling); the executor and the cron's reconcile step; the Settings page; and the thread page. Apply 0001–0006 first if they aren't applied yet (sections 6.0, 8, 11.1, 12.1, 14.1 and 15.1); `npm run db:migrate` applies whatever is missing, in order. Migration `drizzle/0007_quick_replies.sql` only adds things, so the code already deployed keeps working after it (its inserts leave `origin` null, which the new check allows):
+- one enum type: `approval_origin` (`template`, `ai_draft`, `ai_suggestion`; the last is unused until QR2)
+- the nullable column `approval_items.origin` (no default, so the table isn't rewritten) and the check constraint `approval_items_origin_source_chk` (every existing row has `origin` null, so it passes)
+- the table `reply_templates`, with its foreign key to the user (cascades), three check constraints and one index
+
+It changes no existing column, type or row.
+
+Git Bash:
+
+```bash
+DATABASE_URL='<the pooled connection string>' npm run db:migrate
+```
+
+PowerShell:
+
+```powershell
+$env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+```
+
+### 16.2 After merging: live check
+
+The automated tests use a fake sender, so this is the only check against Gmail.
+
+1. Open **Settings**, and under **Quick replies** add one (for example the title "Not interested" and the text "Not interested, but thank you anyway.").
+2. Open a conversation in one of your own accounts whose newest visible message came from **another of your own addresses** (so the reply goes only to you). Under **Quick replies**, click the button.
+3. The approval page opens. Check that it shows the "Quick reply" badge, the template's text, then the account's signature (or the "No signature" line), then the quoted message, and that To is the address you expect. Nothing has been sent yet.
+4. Approve it, and check that the email arrives in that other account with the text, signature and quote, in the same conversation.

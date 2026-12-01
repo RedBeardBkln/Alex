@@ -18,6 +18,7 @@ Alex is a personal executive assistant. It connects several Google accounts (per
 | H1 | Link-warning hardening (percent-encoded links inside links and other gaps) and docs fixes | Done |
 | T | Tasks: to-dos with a date or date-and-time deadline in your time zone (set in Settings) and a priority, "Add task" from a thread, in-app reminders only (a badge and a banner) | Done |
 | Signatures | Every email Alex sends (replies, AI drafts, new emails) gets a plain-text copy of the account's Gmail signature, with link addresses written out; shown on the approval page ([SETUP §15](docs/SETUP.md)) | Done |
+| QR1 | Quick replies: short reply templates you write in Settings; one click on a conversation saves a reply (with your signature and the quote) for your approval ([SETUP §16](docs/SETUP.md)) | Done |
 | H2 | AI and approval hardening, and older nits | Planned |
 | C1 | Calendar, read side (formerly Phase 3): free/busy across accounts, agenda, pending invites, finding slots, proposing times in a reply | Planned |
 | C2 | Calendar, write side: creating events with invites and answering invites, only through the approval queue | Planned |

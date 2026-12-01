@@ -94,6 +94,10 @@ export default function PrivacyPage() {
           links to the conversation;
         </li>
         <li>
+          quick-reply templates the owner writes (a title and the reply text). They aren&apos;t tied to a connected
+          account, so disconnecting an account doesn&apos;t delete them; they stay until the owner deletes them;
+        </li>
+        <li>
           a usage log of AI calls: token counts, cost and timing, with <strong>no email content</strong>;
         </li>
         <li>

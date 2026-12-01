@@ -96,6 +96,8 @@ const PAGES = [
   "src/app/(app)/settings/actions.ts",
   // Phase email-signatures: the Accounts page now reads the stored signatures (lib/signatures/store.ts).
   "src/app/(app)/page.tsx",
+  // Quick replies (QR1): the thread page's template-click action (the Settings page and actions are listed above).
+  "src/app/(app)/inbox/[threadId]/quick-reply-actions.ts",
 ];
 
 describe("18n: inbox pages never reach the sanitizer", () => {
