@@ -83,7 +83,10 @@ export default function PrivacyPage() {
           the email it reads: headers (sender, recipients, subject, date), the text and HTML of the message, a cleaned-up
           copy for safe display, Gmail&apos;s labels, and attachment names, types and sizes;
         </li>
-        <li>AI results: each message&apos;s category and a summary of up to 200 characters;</li>
+        <li>
+          AI results: each message&apos;s category and a summary of up to 200 characters, and the latest suggested
+          replies for a conversation where the owner asked for them;
+        </li>
         <li>
           the approval queue: emails waiting for approval, approved, sent, rejected or cancelled, with their recipients
           and text, including the signature;
@@ -112,7 +115,7 @@ export default function PrivacyPage() {
       </ul>
 
       <h2 className={h2}>AI processing (Anthropic)</h2>
-      <p>Alex uses Anthropic&apos;s Claude API for two features:</p>
+      <p>Alex uses Anthropic&apos;s Claude API for three features:</p>
       <ul className={list}>
         <li>
           <strong>Sorting</strong> happens automatically. New Inbox messages from the last 3 days are sent one at a time
@@ -124,10 +127,20 @@ export default function PrivacyPage() {
           its stored copy of the owner&apos;s signature; a signature that is part of a message in the conversation
           (including emails Alex sent) is sent as part of that text.
         </li>
+        <li>
+          <strong>Suggested replies</strong> happen only when the owner clicks &quot;Suggest replies&quot;. The text of
+          that one conversation is sent (cut to a smaller fixed size than for drafting), with no instruction, and Claude
+          returns up to three short replies. Alex throws away any suggestion that contains a link, a web or email
+          address, or a long number such as a phone number. As for drafting, Alex doesn&apos;t send its stored copy of
+          the owner&apos;s signature, and it doesn&apos;t add the owner&apos;s quick-reply templates (a reply the
+          owner already sent, from a template or not, is part of the conversation).
+        </li>
       </ul>
       <p>
         Alex doesn&apos;t save what it sends to Claude or Claude&apos;s raw answer. It keeps only the category and summary,
-        and the draft, which waits in the approval queue. Under Anthropic&apos;s standard API policy, Anthropic deletes
+        the latest suggested replies for each conversation (until a new set replaces them, or until the conversation,
+        the message they answer or the account is removed), and the draft or the suggested reply the owner picks,
+        which waits in the approval queue. Under Anthropic&apos;s standard API policy, Anthropic deletes
         these inputs and outputs within 30 days, and doesn&apos;t use them to train models without permission. Anthropic
         may keep content flagged by its safety systems for up to 2 years, and may keep data longer where the law
         requires. Alex itself doesn&apos;t use any Google data to train AI models.

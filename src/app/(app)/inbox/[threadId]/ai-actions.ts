@@ -3,13 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { guardedWrite } from "@/lib/tasks/errors";
 import { requireActionUser } from "../../action-guard";
 
 /**
  * Phase 2c AI actions on the thread page. Each one requires sign-in and the app's Origin
  * (requireActionUser), and loads the AI code with a dynamic import, so the page's static import
  * graph stays free of the Anthropic SDK (AC10). Nothing here sends: a draft becomes a pending
- * `source: ai` approval item.
+ * `source: ai` approval item, and suggested replies (QR2) are only stored and shown as text.
  */
 
 const uuid = z.uuid();
@@ -49,4 +50,23 @@ export async function triageThreadAction(formData: FormData) {
   if (outcome === "account_disconnected") redirect(ACCOUNT_DISCONNECTED_NOTICE);
   revalidatePath(`/inbox/${threadId}`);
   redirect(`/inbox/${threadId}?ai_triage=${outcome}#ai`);
+}
+
+/**
+ * "Suggest replies" (QR2, plan B.6): one Haiku call over this thread; the suggestions are stored and
+ * shown on the thread page. Only the thread id is read from the form. The closing write binds the
+ * suggestion text, so the call is wrapped by guardedWrite (a database error is logged content-free
+ * and replaced by a fixed error). Every redirect is outside the wrapped call.
+ */
+export async function suggestRepliesAction(formData: FormData) {
+  const user = await requireActionUser();
+  const thread = uuid.safeParse(field(formData, "threadId"));
+  if (!thread.success) redirect("/inbox");
+  const threadId = thread.data;
+  const { suggestRepliesNow } = await import("@/lib/ai/runtime");
+  const result = await guardedWrite("suggestReplies", () => suggestRepliesNow({ userId: user.id, threadId }));
+  // As for drafts: the thread page 404s once its account is disconnected or the thread is gone.
+  if (!result.ok && (result.code === "account_disconnected" || result.code === "not_found")) redirect(ACCOUNT_DISCONNECTED_NOTICE);
+  revalidatePath(`/inbox/${threadId}`);
+  redirect(result.ok ? `/inbox/${threadId}?sr=ready#suggested-replies` : `/inbox/${threadId}?sr_error=${result.code}#suggested-replies`);
 }

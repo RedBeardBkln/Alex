@@ -106,7 +106,7 @@ describe("Q5 login footer and Q6 Accounts notice", () => {
     }
     const notice =
       // Phase email-signatures (owner Round 2, Q-A): the notice now names the Gmail signature read (plan 9.3).
-      "Connecting a Google account lets Alex read its mail (the last 30 days, then new mail) and its Gmail signature, store them here, send the mail to Anthropic's Claude for sorting and for drafts you ask for, and send emails only after you approve them. It also requests Calendar and Drive access; today Calendar is used only to test the connection, and Drive isn't used. See the privacy policy.";
+      "Connecting a Google account lets Alex read its mail (the last 30 days, then new mail) and its Gmail signature, store them here, send the mail to Anthropic's Claude for sorting and for drafts and suggested replies you ask for, and send emails only after you approve them. It also requests Calendar and Drive access; today Calendar is used only to test the connection, and Drive isn't used. See the privacy policy.";
     const start = html.indexOf("<p", html.indexOf("Nothing is sent without your approval.") + 1);
     const p = html.slice(start, html.indexOf("</p>", start) + 4);
     expect(textOf(p)).toBe(notice);
@@ -201,7 +201,7 @@ describe("the privacy text stays tied to the code (plan risk R4)", () => {
   });
 
   it("tripwire: the model ids changed, so re-check the /privacy AI section before shipping", async () => {
-    const { TRIAGE_MODEL, DRAFT_MODEL } = await import("@/lib/ai/prompts");
+    const { TRIAGE_MODEL, DRAFT_MODEL, SUGGEST_MODEL } = await import("@/lib/ai/prompts");
     // A deliberate tripwire, not a correctness check: it fails on ANY model change, harmless or not.
     // The /privacy "AI processing" text was checked on 2026-11-23 against Anthropic's commercial data
     // retention policy and its API-and-data-retention docs page for these two models. If this fails:
@@ -211,6 +211,7 @@ describe("the privacy text stays tied to the code (plan risk R4)", () => {
     // Mythos 5/5.1/5.2 as of that date) come with "limited data retention and review as a part of
     // our safety work" (commercial policy), which /privacy doesn't describe today ("No person other
     // than the owner reads your messages in Alex" is about Alex, but the AI section would need a line).
-    expect([TRIAGE_MODEL, DRAFT_MODEL]).toEqual(["claude-haiku-5-5", "claude-opus-5-5"]);
+    // QR2 (plan B.9, deliberate): suggested replies use Haiku 5.5 too (checked against the same pages on 2026-12-01).
+    expect([TRIAGE_MODEL, DRAFT_MODEL, SUGGEST_MODEL]).toEqual(["claude-haiku-5-5", "claude-opus-5-5", "claude-haiku-5-5"]);
   });
 });

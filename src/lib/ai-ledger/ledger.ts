@@ -3,8 +3,8 @@ import type { Executor } from "@/db";
 import { aiCalls, auditLog, type AiCall } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { lockAccountForWrite } from "@/lib/db-locks";
-import { aiCaps, utcDayStart, type Caps } from "./config";
-import { costUsdMicros, DRAFT_RESERVED_COST_MICROS, ESTIMATED_COST_CODES, PRICING_VERSION } from "./pricing";
+import { aiCaps, suggestCaps, utcDayStart, type Caps } from "./config";
+import { costUsdMicros, DRAFT_RESERVED_COST_MICROS, ESTIMATED_COST_CODES, PRICING_VERSION, SUGGEST_RESERVED_COST_MICROS } from "./pricing";
 
 /**
  * The `ai_calls` log, the daily caps and the cost report (Phase 2c). Page-safe: no SDK, no prompt
@@ -85,8 +85,10 @@ export async function todaysUsage(ex: Executor, userId: string, now: Date) {
     .select({
       purpose: aiCalls.purpose,
       calls: sql<number>`count(*)::int`,
-      // An in-flight draft counts at its reserved worst case until it finishes (round 3, E3).
-      micros: sql<number>`coalesce(sum(case when ${aiCalls.status} = 'pending' then ${DRAFT_RESERVED_COST_MICROS} else ${aiCalls.costUsdMicros} end), 0)::bigint`,
+      // An in-flight call counts at its purpose's reserved worst case until it finishes (round 3, E3;
+      // QR2: a pending suggest row at the suggest reserve, any other pending row at the draft reserve
+      // as before; triage rows are never pending).
+      micros: sql<number>`coalesce(sum(case when ${aiCalls.status} = 'pending' and ${aiCalls.purpose} = 'suggest' then ${SUGGEST_RESERVED_COST_MICROS} when ${aiCalls.status} = 'pending' then ${DRAFT_RESERVED_COST_MICROS} else ${aiCalls.costUsdMicros} end), 0)::bigint`,
       spendLimit: sql<number>`count(*) filter (where ${aiCalls.errorCode} = ${SPEND_LIMIT_CODE})::int`,
     })
     .from(aiCalls)
@@ -97,6 +99,7 @@ export async function todaysUsage(ex: Executor, userId: string, now: Date) {
   return {
     triage: { calls: n(by("triage")?.calls), micros: n(by("triage")?.micros) },
     draft: { calls: n(by("draft")?.calls), micros: n(by("draft")?.micros) },
+    suggest: { calls: n(by("suggest")?.calls), micros: n(by("suggest")?.micros) },
     totalMicros: rows.reduce((s, r) => s + n(r.micros), 0),
     spendLimitHit: rows.some((r) => n(r.spendLimit) > 0),
   };
@@ -105,15 +108,22 @@ export async function todaysUsage(ex: Executor, userId: string, now: Date) {
 /**
  * Whether one more call for `purpose` is allowed today. Calls: the cap is the number allowed (at
  * the cap, the next call is refused). Dollars: no new call once today's estimate has reached the
- * cap; an in-flight draft counts at its reserved worst case (round 3, E3), so parallel drafts can't
- * together overshoot by more than one call, as sequential calls can. A spend-limit answer from Anthropic pauses both purposes for the rest of the UTC day.
+ * cap; an in-flight call counts at its reserved worst case (round 3, E3), so parallel calls can't
+ * together overshoot by more than one call, as sequential calls can. A spend-limit answer from
+ * Anthropic pauses every purpose for the rest of the UTC day.
  */
 export async function capState(ex: Executor, userId: string, purpose: AiPurpose, now: Date, caps: Caps = aiCaps()): Promise<CapState> {
   const u = await todaysUsage(ex, userId, now);
   if (u.spendLimitHit) return { capped: true, cap: "spend_limit" };
   const mine = u[purpose];
-  const callCap = purpose === "triage" ? caps.triageCalls : caps.draftCalls;
-  const usdCap = purpose === "triage" ? caps.triageMicros : caps.draftMicros;
+  const suggest = suggestCaps(caps);
+  const limits = {
+    triage: { calls: caps.triageCalls, micros: caps.triageMicros },
+    draft: { calls: caps.draftCalls, micros: caps.draftMicros },
+    suggest: { calls: suggest.calls, micros: suggest.micros },
+  }[purpose];
+  const callCap = limits.calls;
+  const usdCap = limits.micros;
   if (mine.calls >= callCap) return { capped: true, cap: "calls" };
   if (mine.micros >= usdCap) return { capped: true, cap: "usd" };
   if (u.totalMicros >= caps.totalMicros) return { capped: true, cap: "total_usd" };
@@ -215,29 +225,34 @@ export async function linkAiCallToItem(ex: Executor, callId: string, approvalIte
   await ex.update(aiCalls).set({ approvalItemId }).where(eq(aiCalls.id, callId));
 }
 
-// ---- Draft single-flight (review round 1, D4) ------------------------------------------------
+// ---- Single-flight for drafts and suggestions (review round 1, D4; QR2) -------------------------
 
-/** A pending draft row older than this is treated as a crashed attempt (90 s timeout, 120 s function limit). */
+/**
+ * A pending row older than this is treated as a crashed attempt (drafts: 90 s timeout; suggestions:
+ * 30 s; both under the 120 s function limit).
+ */
 export const DRAFT_IN_FLIGHT_STALE_MS = 3 * 60_000;
 
 /** `not_found`: the account was deleted (Disconnect) before this call could start (round 2, O1). */
 export type DraftStart = { kind: "started"; callId: string } | { kind: "in_flight" } | { kind: "capped"; cap: string } | { kind: "not_found" };
 
+export type AiCallStartInput = { userId: string; accountId: string; threadId: string; provider: string; model: string; now: Date; caps?: Caps };
+
 /**
- * Atomically starts a draft call for the user and thread. In one transaction, serialized per user
- * with a Postgres advisory lock (so it holds across Vercel instances):
- * 1. a pending row older than DRAFT_IN_FLIGHT_STALE_MS is closed as `error`/`abandoned`, so a
- *    crashed attempt can't block the thread for good
- * 2. another pending draft for this thread means `in_flight`
+ * Atomically starts a draft or suggest call for the user and thread. In one transaction, serialized
+ * per user with a Postgres advisory lock (one lock for both purposes, so parallel calls can overshoot
+ * a cap by at most one call across purposes; the key string is unchanged from drafts-only, so calls
+ * in flight during a deploy still serialise):
+ * 1. a pending row of any purpose older than DRAFT_IN_FLIGHT_STALE_MS is closed as
+ *    `error`/`abandoned` at its own purpose's reserve, so a crashed attempt can't block the thread
+ * 2. another pending call of this purpose for this thread means `in_flight` (a pending draft doesn't
+ *    block a suggestion, nor the reverse)
  * 3. the daily caps are checked, counting pending rows as calls
- * 4. a `pending` row is inserted; the partial unique index (one pending draft per user and thread)
- *    backs this up
+ * 4. a `pending` row is inserted; the partial unique indexes (ai_calls_in_flight_uidx, and
+ *    ai_calls_draft_in_flight_uidx for drafts) back this up
  * The caller must finish the row with finishAiCall.
  */
-export async function startDraftCall(
-  ex: Executor,
-  input: { userId: string; accountId: string; threadId: string; provider: string; model: string; now: Date; caps?: Caps },
-): Promise<DraftStart> {
+export async function startAiCall(ex: Executor, input: AiCallStartInput & { purpose: "draft" | "suggest" }): Promise<DraftStart> {
   return ex.transaction(async (tx) => {
     // Lock order (phase-2-followups-1, owner Q7): the account row first, before the advisory lock,
     // so a concurrent Disconnect can't deadlock with the sweep UPDATE and the ai_calls insert. If
@@ -246,12 +261,15 @@ export async function startDraftCall(
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`alex-ai-draft:${input.userId}`}))`);
     await tx
       .update(aiCalls)
-      // Round 4, B1: it may have been billed; keep counting it at the reserve.
-      .set({ status: "error", errorCode: "abandoned", costUsdMicros: DRAFT_RESERVED_COST_MICROS })
+      // Round 4, B1: it may have been billed; keep counting it at its purpose's reserve.
+      .set({
+        status: "error",
+        errorCode: "abandoned",
+        costUsdMicros: sql`case when ${aiCalls.purpose} = 'suggest' then ${SUGGEST_RESERVED_COST_MICROS}::bigint else ${DRAFT_RESERVED_COST_MICROS}::bigint end`,
+      })
       .where(
         and(
           eq(aiCalls.userId, input.userId),
-          eq(aiCalls.purpose, "draft"),
           eq(aiCalls.status, "pending"),
           sql`${aiCalls.createdAt} < ${new Date(input.now.getTime() - DRAFT_IN_FLIGHT_STALE_MS).toISOString()}::timestamptz`,
         ),
@@ -259,10 +277,10 @@ export async function startDraftCall(
     const [busy] = await tx
       .select({ id: aiCalls.id })
       .from(aiCalls)
-      .where(and(eq(aiCalls.userId, input.userId), eq(aiCalls.threadId, input.threadId), eq(aiCalls.purpose, "draft"), eq(aiCalls.status, "pending")))
+      .where(and(eq(aiCalls.userId, input.userId), eq(aiCalls.threadId, input.threadId), eq(aiCalls.purpose, input.purpose), eq(aiCalls.status, "pending")))
       .limit(1);
     if (busy) return { kind: "in_flight" as const };
-    const cap = await capState(tx, input.userId, "draft", input.now, input.caps ?? aiCaps());
+    const cap = await capState(tx, input.userId, input.purpose, input.now, input.caps ?? aiCaps());
     if (cap.capped) return { kind: "capped" as const, cap: cap.cap };
     const [row] = await tx
       .insert(aiCalls)
@@ -270,7 +288,7 @@ export async function startDraftCall(
         userId: input.userId,
         accountId: input.accountId,
         threadId: input.threadId,
-        purpose: "draft",
+        purpose: input.purpose,
         provider: input.provider,
         model: input.model,
         status: "pending",
@@ -280,6 +298,11 @@ export async function startDraftCall(
       .returning({ id: aiCalls.id });
     return row ? { kind: "started" as const, callId: row.id } : { kind: "in_flight" as const };
   });
+}
+
+/** Starts a draft call (startAiCall with purpose `draft`). */
+export function startDraftCall(ex: Executor, input: AiCallStartInput): Promise<DraftStart> {
+  return startAiCall(ex, { ...input, purpose: "draft" });
 }
 
 /** Completes a started call with its outcome, tokens and estimated cost. Only a still-pending row is updated. */

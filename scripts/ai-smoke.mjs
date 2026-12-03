@@ -4,8 +4,8 @@
 //   node --experimental-strip-types scripts/ai-smoke.mjs --dry-run      (no key, no call)
 //
 // - Set the key only in the shell you run this from: never in a file, the repo or chat.
-// - It sends one fixed synthetic email through the real triage and draft request builders
-//   (src/lib/ai/prompts.ts): one Haiku 5.5 call and one Opus 5.5 call.
+// - It sends one fixed synthetic email through the real triage, draft and suggested-replies request
+//   builders (src/lib/ai/prompts.ts): two Haiku 5.5 calls and one Opus 5.5 call.
 // - It has no database access and reads no real mail.
 // - It prints only the stop reason, the usage numbers and the estimated cost, never model output.
 import Anthropic from "@anthropic-ai/sdk";
@@ -26,10 +26,11 @@ const SAMPLE = {
 
 const triage = prompts.buildTriageRequest({ message: SAMPLE });
 const draft = prompts.buildDraftRequest({ messages: [SAMPLE], ownerInstruction: "Say Wednesday works." });
+const suggest = prompts.buildSuggestRequest({ messages: [SAMPLE] });
 
 const dryRun = process.argv.includes("--dry-run");
 if (dryRun) {
-  for (const [name, req] of [["triage", triage], ["draft", draft]]) {
+  for (const [name, req] of [["triage", triage], ["draft", draft], ["suggest", suggest]]) {
     console.log(`${name}: model ${req.model}, max_tokens ${req.max_tokens}, effort ${req.output_config.effort}, ${req.messages.length} turns, request ${JSON.stringify(req).length} characters`);
   }
   process.exit(0);
@@ -67,3 +68,4 @@ async function run(name, req) {
 
 await run("triage", triage);
 await run("draft", draft);
+await run("suggest", suggest);

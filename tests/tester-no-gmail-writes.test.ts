@@ -81,12 +81,13 @@ describe("Phase 2b: exactly one Gmail send path, behind the approval executor", 
   it("QR1: the narrowed Server Action rule still fails on approve/claim/execute/send reachability (positive controls)", () => {
     const qr = sources.find((s) => s.file === QR_ACTIONS)!;
     expect(qr, "quick-reply-actions.ts exists").toBeTruthy();
-    const imp = 'import { proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";';
+    // QR2 (plan B.7, deliberate): the import gains proposeSuggestedReply; the mutants below use it.
+    const imp = 'import { proposeSuggestedReply, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";';
     expect(qr.text.includes(imp)).toBe(true);
     const withText = (text: string) => serverActionApprovalProblems([...sources.filter((s) => s.file !== QR_ACTIONS), { file: QR_ACTIONS, text }]);
     const mutants: Record<string, string> = {
-      "approveItem added to the import": qr.text.replace(imp, 'import { approveItem, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";'),
-      "claimItem aliased to an allowed-looking name": qr.text.replace(imp, 'import { claimItem as proposeX, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";'),
+      "approveItem added to the import": qr.text.replace(imp, 'import { approveItem, proposeSuggestedReply, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";'),
+      "claimItem aliased to an allowed-looking name": qr.text.replace(imp, 'import { claimItem as proposeX, proposeSuggestedReply, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";'),
       "type-only import of recordOutcome": qr.text.replace(imp, `${imp}\nimport type { recordOutcome } from "@/lib/approvals/service";`),
       "namespace import of service": qr.text.replace(imp, `${imp}\nimport * as svc from "@/lib/approvals/service";`),
       "static import of approvals/execute": qr.text.replace(imp, `${imp}\nimport { approveAndSend } from "@/lib/approvals/execute";`),
@@ -98,6 +99,9 @@ describe("Phase 2b: exactly one Gmail send path, behind the approval executor", 
       "editItem called by name": qr.text.replace("const result = await", "void editItem;\n  const result = await"),
       "guard not first": qr.text.replace("const user = await requireActionUser();", "const pre = formData.get(\"x\");\n  const user = await requireActionUser();"),
       "guard removed": qr.text.replace("const user = await requireActionUser();", "const user = { id: \"x\" };"),
+      // QR2 (plan B.7): the suggestion click's guard, moved or removed (the last occurrence in the file).
+      "proposeSuggestedReplyAction guard not first": replaceLast(qr.text, "const user = await requireActionUser();", "const pre = formData.get(\"x\");\n  const user = await requireActionUser();"),
+      "proposeSuggestedReplyAction guard removed": replaceLast(qr.text, "const user = await requireActionUser();", "const user = { id: \"x\" };"),
     };
     for (const [name, text] of Object.entries(mutants)) {
       expect(text, `${name}: mutant differs`).not.toBe(qr.text);
@@ -111,12 +115,32 @@ describe("Phase 2b: exactly one Gmail send path, behind the approval executor", 
     const bad = svc.text.replace("  const d = replyFormDefaults(ctx, \"reply\");\n  return proposeReply(", "  const d = replyFormDefaults(ctx, \"reply\");\n  await claimItem(ex, input.userId, \"x\");\n  return proposeReply(");
     expect(bad).not.toBe(svc.text);
     expect(serverActionApprovalProblems([...sources.filter((s) => s.file !== svc.file), { file: svc.file, text: bad }]).length).toBeGreaterThan(0);
+    // QR2 (plan B.7): proposeSuggestedReply calling claimItem, and proposeAiReply calling approveItem, fail too.
+    const svcMutants: Record<string, string> = {
+      "proposeSuggestedReply calls claimItem": svc.text.replace(
+        "  if (ctx.parent.id !== set.parentMessageId) return",
+        "  await claimItem(ex, input.userId, \"x\");\n  if (ctx.parent.id !== set.parentMessageId) return",
+      ),
+      "proposeAiReply calls approveItem": svc.text.replace(
+        "  const d = replyFormDefaults(ctx, input.mode);\n  return proposeReply(",
+        "  const d = replyFormDefaults(ctx, input.mode);\n  void approveItem;\n  return proposeReply(",
+      ),
+    };
+    for (const [name, text] of Object.entries(svcMutants)) {
+      expect(text, `${name}: mutant differs`).not.toBe(svc.text);
+      expect(serverActionApprovalProblems([...sources.filter((s) => s.file !== svc.file), { file: svc.file, text }]).length, name).toBeGreaterThan(0);
+    }
   });
 });
 
 const QR_ACTIONS = "app/(app)/inbox/[threadId]/quick-reply-actions.ts";
 /** Propose-side names a non-queue Server Action may import from approvals/service (QR1 plan A.6). */
-const PROPOSE_SIDE = new Set(["proposeTemplateReply", "threadIsOwn"]);
+// QR2 (plan B.7, deliberate): proposeSuggestedReply, the AI suggestion click, is propose-side too.
+const PROPOSE_SIDE = new Set(["proposeTemplateReply", "threadIsOwn", "proposeSuggestedReply"]);
+const replaceLast = (text: string, a: string, b: string) => {
+  const i = text.lastIndexOf(a);
+  return i < 0 ? text : text.slice(0, i) + b + text.slice(i + a.length);
+};
 /** Anything that approves, claims, executes, sends, edits or settles an item. */
 const APPROVE_SIDE = [
   "approveItem", "claimItem", "approveAndSend", "executeClaimed", "recordOutcome", "approvalExecutorDeps", "approvalReconcileDeps",
@@ -170,7 +194,8 @@ function serverActionApprovalProblems(list: { file: string; text: string }[]): s
   if (!svc) problems.push("service.ts missing");
   else {
     const c = code(svc.text);
-    for (const fn of ["proposeTemplateReply", "threadIsOwn", "proposeReply", "replyContext", "replyFormDefaults", "buildEmailPayload"]) {
+    // QR2 (plan B.7): proposeSuggestedReply and proposeAiReply are on a Server Action's path now.
+    for (const fn of ["proposeTemplateReply", "threadIsOwn", "proposeSuggestedReply", "proposeAiReply", "proposeReply", "replyContext", "replyFormDefaults", "buildEmailPayload"]) {
       const at = c.indexOf(`export async function ${fn}(`) >= 0 ? c.indexOf(`export async function ${fn}(`) : c.indexOf(`export function ${fn}(`);
       if (at < 0) {
         problems.push(`service.ts: ${fn} not found`);

@@ -235,8 +235,8 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy has the owner-approved signature sentences (phase email-signatures, plan 9.1, Round 2)", () => {
     const t = text.privacy!;
-    // QR1 (quick-replies 01a Round 2) moved the date on; the signature sentences below are unchanged.
-    expect(site.LAST_UPDATED).toBe("2026-12-01");
+    // QR1 and then QR2 (quick-replies 01a Rounds 2, 3 and 4) moved the date on; the signature sentences below are unchanged.
+    expect(site.LAST_UPDATED).toBe("2026-12-03");
     expect(t).toContain(
       "reads the signature set in Gmail's settings for each connected address (every 5 minutes) and adds a plain-text copy of it to every email Alex sends: its text, with link addresses written out, but no images or formatting;",
     );
@@ -250,7 +250,7 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy has the owner-approved quick-reply templates bullet (quick-replies QR1, A.9, Round 2)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-12-01");
+    expect(site.LAST_UPDATED).toBe("2026-12-03");
     expect(t).toContain(
       "quick-reply templates the owner writes (a title and the reply text). They aren't tied to a connected account, so disconnecting an account doesn't delete them; they stay until the owner deletes them;",
     );
@@ -263,8 +263,27 @@ describe("public pages render static content with no session or database", () =>
     expect(usage).toBeGreaterThan(qr);
   });
 
-  it("/about says the signature is added (phase email-signatures, plan 9.3, Q-A)", () => {
-    expect(text.about).toContain("or ask Alex to draft a reply with AI. Alex adds the signature set in Gmail to each one, as plain text.");
+  it("/about says the signature is added (phase email-signatures, plan 9.3, Q-A; QR2 B.10, Round 3)", () => {
+    expect(text.about).toContain(
+      "or ask Alex to draft a reply with AI or to suggest a few short replies with AI. Alex adds the signature set in Gmail to each one, as plain text.",
+    );
+  });
+
+  it("/privacy has the owner-approved suggested-replies text (quick-replies QR2, B.10, Round 3; Round 4 SF1 wording)", () => {
+    const t = text.privacy!;
+    expect(site.LAST_UPDATED).toBe("2026-12-03");
+    expect(t).toContain(
+      "AI results: each message's category and a summary of up to 200 characters, and the latest suggested replies for a conversation where the owner asked for them;",
+    );
+    expect(t).toContain("Alex uses Anthropic's Claude API for three features:");
+    expect(t).not.toContain("for two features:");
+    expect(t).toContain(
+      `Suggested replies happen only when the owner clicks "Suggest replies". The text of that one conversation is sent (cut to a smaller fixed size than for drafting), with no instruction, and Claude returns up to three short replies. Alex throws away any suggestion that contains a link, a web or email address, or a long number such as a phone number. As for drafting, Alex doesn't send its stored copy of the owner's signature, and it doesn't add the owner's quick-reply templates (a reply the owner already sent, from a template or not, is part of the conversation).`,
+    );
+    expect(t).not.toContain("never sends the owner's quick-reply templates");
+    expect(t).toContain(
+      "Alex doesn't save what it sends to Claude or Claude's raw answer. It keeps only the category and summary, the latest suggested replies for each conversation (until a new set replaces them, or until the conversation, the message they answer or the account is removed), and the draft or the suggested reply the owner picks, which waits in the approval queue.",
+    );
   });
 
   it("/about lists Tasks (Phase T, owner Q10)", () => {
@@ -278,6 +297,8 @@ describe("public pages render static content with no session or database", () =>
     expect(t).toContain(`Last updated: ${site.LAST_UPDATED}`);
     expect(h).toMatch(/<a href="\/privacy"[^>]*>privacy policy<\/a>/);
     expect(t).toContain("AI can be wrong.");
+    // QR2 (B.10, Round 3).
+    expect(t).toContain("Summaries, categories, drafts and suggested replies are written by an AI model and may be inaccurate.");
     expect(t).toContain(`Contact. ${site.OWNER_CONTACT}`);
   });
 

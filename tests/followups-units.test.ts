@@ -266,6 +266,8 @@ describe("lock order: every audited transition locks the account first (AC-DL-1,
     // Quick replies (QR1, plan A.6): the four template writes take a per-user advisory lock first;
     // no template row references an account, and their audit rows carry a null account id.
     expect(firstStatements(src("lib", "quick-replies", "templates.ts")).map((x) => locksFirst(x.first))).toEqual([false, false, false, false]);
+    // Suggested replies (QR2, plan B.9): the closing transaction locks the account first.
+    expect(firstStatements(src("lib", "ai", "suggest.ts")).map((x) => locksFirst(x.first))).toEqual([true]);
     // Any new transaction in src must be added to these lists deliberately.
     const counts: Record<string, number> = {};
     const walk = (dir: string) => {
@@ -279,7 +281,7 @@ describe("lock order: every audited transition locks the account first (AC-DL-1,
       }
     };
     walk(path.resolve(import.meta.dirname, "..", "src"));
-    expect(counts).toEqual({ "lib/approvals/service.ts": 9, "lib/gmail/store.ts": 3, "lib/gmail/sync.ts": 1, "lib/ai-ledger/ledger.ts": 2, "lib/db-locks.ts": 1, "lib/ai/triage.ts": 2, "lib/tasks/service.ts": 4, "lib/settings.ts": 1, "lib/signatures/refresh.ts": 1, "lib/quick-replies/templates.ts": 4 });
+    expect(counts).toEqual({ "lib/approvals/service.ts": 9, "lib/gmail/store.ts": 3, "lib/gmail/sync.ts": 1, "lib/ai-ledger/ledger.ts": 2, "lib/db-locks.ts": 1, "lib/ai/triage.ts": 2, "lib/tasks/service.ts": 4, "lib/settings.ts": 1, "lib/signatures/refresh.ts": 1, "lib/quick-replies/templates.ts": 4, "lib/ai/suggest.ts": 1 });
   });
 
   it("the lock helper takes FOR KEY SHARE on the account row", () => {

@@ -1,9 +1,9 @@
 import Anthropic, { APIConnectionError, APIConnectionTimeoutError, APIError, APIUserAbortError } from "@anthropic-ai/sdk";
 import type { Message, MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages";
 import { emptyUsage, SPEND_LIMIT_CODE, type AiUsage } from "@/lib/ai-ledger/ledger";
-import { parseDraftOutput, parseTriageOutput } from "../parse";
-import { buildDraftRequest, buildTriageRequest, DRAFT_MODEL, TRIAGE_MODEL, type ModelRequest } from "../prompts";
-import type { DraftOutcome, DraftProvider, ProviderStatus, TriageOutcome, TriageProvider } from "../types";
+import { parseDraftOutput, parseSuggestOutput, parseTriageOutput } from "../parse";
+import { buildDraftRequest, buildSuggestRequest, buildTriageRequest, DRAFT_MODEL, SUGGEST_MODEL, TRIAGE_MODEL, type ModelRequest } from "../prompts";
+import type { DraftOutcome, DraftProvider, ProviderStatus, SuggestOutcome, SuggestProvider, TriageOutcome, TriageProvider } from "../types";
 
 /**
  * Anthropic implementations of the AI providers (Phase 2c). The only module that imports
@@ -18,6 +18,7 @@ import type { DraftOutcome, DraftProvider, ProviderStatus, TriageOutcome, Triage
 
 export const ANTHROPIC_TRIAGE_ID = "anthropic-haiku";
 export const ANTHROPIC_DRAFT_ID = "anthropic-opus";
+export const ANTHROPIC_SUGGEST_ID = "anthropic-haiku-suggest";
 
 type Client = Pick<Anthropic, "messages">;
 
@@ -125,4 +126,21 @@ export function anthropicDraftProvider(client: Client, timeoutMs = 90_000): Draf
   };
 }
 
-export { DRAFT_MODEL, TRIAGE_MODEL };
+/** Suggested replies (QR2, plan B.6): Haiku 5.5, 30 s. The list is filtered by suggestion-rules.ts (in parseSuggestOutput). */
+export function anthropicSuggestProvider(client: Client, timeoutMs = 30_000): SuggestProvider {
+  return {
+    id: ANTHROPIC_SUGGEST_ID,
+    async suggest(input, signal): Promise<SuggestOutcome> {
+      const r = await call(client, ANTHROPIC_SUGGEST_ID, buildSuggestRequest(input), signal, timeoutMs);
+      if (!r.ok) return { status: "error", suggestions: null, errorCode: r.code, usage: r.usage };
+      const s = statusForStop(r.stop);
+      if (s.status !== "ok") return { status: s.status, suggestions: null, errorCode: s.code, usage: r.usage };
+      const suggestions = parseSuggestOutput(r.text);
+      return suggestions
+        ? { status: "ok", suggestions, errorCode: null, usage: r.usage }
+        : { status: "invalid", suggestions: null, errorCode: "schema", usage: r.usage };
+    },
+  };
+}
+
+export { DRAFT_MODEL, SUGGEST_MODEL, TRIAGE_MODEL };

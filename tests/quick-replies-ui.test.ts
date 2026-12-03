@@ -70,7 +70,10 @@ describe("thread page block (QuickReplies)", () => {
     expect(html).not.toContain("<b>but</b>");
     const t = text(html);
     expect(t).toContain(QUICK_REPLY_HELP);
-    expect(QUICK_REPLY_HELP).toBe("Saves a reply to the sender for your approval, with your signature and the quoted message. Nothing is sent until you approve it.");
+    // QR2 (quick-replies 01a Round 3, Q-B): the corrected help line.
+    expect(QUICK_REPLY_HELP).toBe(
+      "Saves a reply for your approval, to the same people as Reply, with your Gmail signature (when Alex has a copy) and the quoted message. Nothing is sent until you approve it.",
+    );
     expect(t).toContain(`Not interested, <b>but</b> thank you anyway. ${"x".repeat(140 - 45)}…`);
     expect(t).not.toContain("x".repeat(140 - 45 + 1));
     expect(t).toContain("Sounds good.");
@@ -174,7 +177,7 @@ describe.skipIf(!testDbUrl)("pages with Postgres", () => {
     let t = text(html);
     expect(html).toContain('id="quick-replies"');
     expect(t).toContain(
-      "Short replies you can save for approval with one click on a conversation. The same list is used for every account. Alex adds your Gmail signature and the quoted message, so don't add a sign-off.",
+      "Short replies you can save for approval with one click on a conversation. The same list is used for every account. Alex adds your Gmail signature (when it has a copy) and the quoted message, so don't add a sign-off.",
     );
     expect(t).toContain("Add your first quick reply");
     expect(html).toMatch(/<input maxLength="60" required=""[^>]*name="title"/);

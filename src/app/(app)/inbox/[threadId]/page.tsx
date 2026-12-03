@@ -6,6 +6,7 @@ import { replyContext, replyFormDefaults } from "@/lib/approvals/service";
 import { getThreadView, latestThreadTriage, type ThreadView } from "@/lib/gmail/store";
 import { currentSignature } from "@/lib/signatures/store";
 import { listTemplates } from "@/lib/quick-replies/templates";
+import { latestSuggestions } from "@/lib/quick-replies/suggestions";
 import { quickReplyParentId } from "@/lib/quick-replies/view";
 import { requireUser } from "@/lib/session";
 import { LocalTime } from "../../../local-time";
@@ -13,6 +14,7 @@ import { MessageBody } from "./message-body";
 import { ReplyForm } from "./reply-form";
 import { AiPanel } from "./ai-panel";
 import { QuickReplies } from "./quick-replies";
+import { SuggestedReplies } from "./suggested-replies";
 import { aiConfigured } from "@/lib/ai-ledger/config";
 import { capState } from "@/lib/ai-ledger/ledger";
 import { effectiveZone } from "@/lib/tasks/time";
@@ -21,7 +23,7 @@ import { createTaskFromThreadAction } from "../../tasks/actions";
 import { EMPTY_TASK_FIELDS, TaskFields } from "../../tasks/task-fields";
 
 export const dynamic = "force-dynamic";
-/** The AI draft action runs from this page: Opus with a 90 s timeout (plan §7). */
+/** The AI actions run from this page: an Opus draft with a 90 s timeout (plan §7), suggested replies with 30 s (QR2). */
 export const maxDuration = 120;
 
 const HIDDEN_LABELS = ["TRASH", "SPAM"];
@@ -38,11 +40,11 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ threadId: string }>;
-  searchParams: Promise<{ remote?: string; reply?: string; error?: string; ai_error?: string; ai_triage?: string; task?: string; task_error?: string; qr_error?: string }>;
+  searchParams: Promise<{ remote?: string; reply?: string; error?: string; ai_error?: string; ai_triage?: string; task?: string; task_error?: string; qr_error?: string; sr_error?: string }>;
 }) {
   const user = await requireUser();
   const { threadId } = await params;
-  const { remote, reply, error, ai_error: aiError, ai_triage: aiTriage, task, task_error: taskError, qr_error: qrError } = await searchParams;
+  const { remote, reply, error, ai_error: aiError, ai_triage: aiTriage, task, task_error: taskError, qr_error: qrError, sr_error: srError } = await searchParams;
   if (!z.uuid().safeParse(threadId).success) notFound();
   const view = await getThreadView(db(), user.id, threadId);
   if (!view) notFound();
@@ -58,12 +60,15 @@ export default async function ThreadPage({
   const taskErrorText = taskMode && typeof taskError === "string" ? taskErrorMessage(taskError, zone) : null;
   // QR1: quick replies answer the newest visible message, the one replyContext picks by default.
   const qrParentId = quickReplyParentId(visible);
-  const [triage, draftCap, signature, templates] = await Promise.all([
+  const [triage, draftCap, signature, templates, suggestionSet, suggestCap] = await Promise.all([
     latestThreadTriage(db(), user.id, threadId),
     configured ? capState(db(), user.id, "draft", new Date()) : Promise.resolve({ capped: false as const }),
     // Phase email-signatures: the reply form's preview of the account's stored signature.
     ctx ? currentSignature(db(), user.id, ctx.account.id) : Promise.resolve(null),
     qrParentId ? listTemplates(db(), user.id) : Promise.resolve([]),
+    // QR2: the thread's stored suggested replies (shown only while they answer qrParentId) and the cap.
+    qrParentId ? latestSuggestions(db(), user.id, threadId) : Promise.resolve(null),
+    qrParentId && configured ? capState(db(), user.id, "suggest", new Date()) : Promise.resolve({ capped: false as const }),
   ]);
 
   return (
@@ -150,6 +155,16 @@ export default async function ThreadPage({
       )}
 
       {qrParentId && <QuickReplies threadId={view.thread.id} parentMessageId={qrParentId} templates={templates} error={qrError} />}
+      {qrParentId && (
+        <SuggestedReplies
+          threadId={view.thread.id}
+          parentMessageId={qrParentId}
+          set={suggestionSet}
+          configured={configured}
+          capped={suggestCap.capped}
+          error={srError}
+        />
+      )}
     </div>
   );
 }

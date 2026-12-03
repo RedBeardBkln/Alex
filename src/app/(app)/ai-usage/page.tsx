@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { aiCaps, aiConfigured, triageProviderId } from "@/lib/ai-ledger/config";
+import { aiCaps, aiConfigured, suggestCaps, triageProviderId } from "@/lib/ai-ledger/config";
 import { todaysUsage, usageReport } from "@/lib/ai-ledger/ledger";
 import { PRICING_VERSION } from "@/lib/ai-ledger/pricing";
 import { requireUser } from "@/lib/session";
@@ -19,6 +19,7 @@ export default async function AiUsagePage() {
   const now = new Date();
   const [rows, today] = await Promise.all([usageReport(db(), user.id, now), todaysUsage(db(), user.id, now)]);
   const caps = aiCaps();
+  const suggest = suggestCaps(caps);
   const configured = aiConfigured();
   const total = rows.reduce((s, r) => s + r.costUsdMicros, 0);
 
@@ -26,7 +27,7 @@ export default async function AiUsagePage() {
     <div className="space-y-4 text-sm">
       <h1 className="text-xl font-semibold">AI usage</h1>
       <p className="text-[var(--muted)]">
-        {configured ? `AI is on. Triage: ${triageProviderId() ? "on" : "off"}. Drafts: on, only when you click.` : "AI not configured (no ANTHROPIC_API_KEY)."} Costs are
+        {configured ? `AI is on. Triage: ${triageProviderId() ? "on" : "off"}. Drafts: on, only when you click. Suggestions: on, only when you click.` : "AI not configured (no ANTHROPIC_API_KEY)."} Costs are
         estimates from the price table ({PRICING_VERSION}); check the Anthropic Console for the actual bill.
       </p>
 
@@ -38,6 +39,9 @@ export default async function AiUsagePage() {
           </li>
           <li>
             Drafts: {n(today.draft.calls)} of {n(caps.draftCalls)} calls, {usd(today.draft.micros)} of {usd(caps.draftMicros)}
+          </li>
+          <li>
+            Suggestions: {n(today.suggest.calls)} of {n(suggest.calls)} calls, {usd(today.suggest.micros)} of {usd(suggest.micros)}
           </li>
           <li>
             Overall: {usd(today.totalMicros)} of {usd(caps.totalMicros)}

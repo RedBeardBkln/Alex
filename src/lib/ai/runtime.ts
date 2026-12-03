@@ -2,9 +2,10 @@ import { db } from "@/db";
 import { aiConfigured, triageProviderId } from "@/lib/ai-ledger/config";
 import { env } from "@/lib/env";
 import { draftReply, type DraftResult } from "./draft";
-import { anthropicClient, anthropicDraftProvider, anthropicTriageProvider } from "./providers/anthropic";
+import { anthropicClient, anthropicDraftProvider, anthropicSuggestProvider, anthropicTriageProvider } from "./providers/anthropic";
+import { suggestReplies, type SuggestResult } from "./suggest";
 import { triageThreadNow } from "./triage";
-import type { DraftProvider, TriageProvider } from "./types";
+import type { DraftProvider, SuggestProvider, TriageProvider } from "./types";
 
 /**
  * Production wiring for the AI features (Phase 2c). Imported by the sync routes (statically) and
@@ -23,6 +24,11 @@ export function draftProvider(): DraftProvider | null {
   return aiConfigured() ? anthropicDraftProvider(anthropicClient(env().ANTHROPIC_API_KEY!)) : null;
 }
 
+/** Suggested replies (QR2): Haiku 5.5, on whenever an API key is set (as drafts). */
+export function suggestProvider(): SuggestProvider | null {
+  return aiConfigured() ? anthropicSuggestProvider(anthropicClient(env().ANTHROPIC_API_KEY!)) : null;
+}
+
 /** For the sync routes: triage settings for SyncDeps, or undefined when triage is off. */
 export function productionTriage(): { provider: TriageProvider } | undefined {
   const provider = triageProvider();
@@ -31,6 +37,10 @@ export function productionTriage(): { provider: TriageProvider } | undefined {
 
 export function draftReplyNow(input: { userId: string; threadId: string; mode: "reply" | "all"; instruction: string | null }): Promise<DraftResult> {
   return draftReply({ db: db(), provider: draftProvider() }, input);
+}
+
+export function suggestRepliesNow(input: { userId: string; threadId: string }): Promise<SuggestResult> {
+  return suggestReplies({ db: db(), provider: suggestProvider() }, input);
 }
 
 export async function triageThreadOnDemand(userId: string, threadId: string) {

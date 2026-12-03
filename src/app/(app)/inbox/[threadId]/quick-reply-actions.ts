@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
-import { proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";
+import { proposeSuggestedReply, proposeTemplateReply, threadIsOwn } from "@/lib/approvals/service";
 import { guardedWrite } from "@/lib/tasks/errors";
 import { requireActionUser } from "../../action-guard";
 
@@ -58,4 +58,40 @@ export async function proposeTemplateReplyAction(formData: FormData) {
     redirect(own ? back(threadId, "stale") : ACCOUNT_DISCONNECTED_NOTICE);
   }
   redirect(back(threadId, result.error));
+}
+
+const backSuggested = (threadId: string, code: string) => `/inbox/${threadId}?sr_error=${code}#suggested-replies`;
+
+/**
+ * Suggested replies (QR2, plan B.6): a click on an AI suggestion. Sign-in plus the strict Origin
+ * check first. Only the thread id, the suggestion set id and the index are read from the form; the
+ * text is the stored suggestion and everything else is computed in code (proposeSuggestedReply).
+ * Nothing is sent: the result is a pending reply, and the browser goes to its approval page.
+ */
+export async function proposeSuggestedReplyAction(formData: FormData) {
+  const user = await requireActionUser();
+  const thread = uuid.safeParse(field(formData, "threadId"));
+  if (!thread.success) redirect("/inbox");
+  const threadId = thread.data;
+  // The index as exactly "0", "1" or "2" (z.coerce would read an empty field as 0).
+  const ids = z.object({ suggestionId: uuid, index: z.enum(["0", "1", "2"]).transform(Number) }).safeParse({
+    suggestionId: field(formData, "suggestionId"),
+    index: field(formData, "index"),
+  });
+  if (!ids.success) redirect(backSuggested(threadId, "suggestion_invalid"));
+  const { suggestionId, index } = ids.data;
+  const result = await guardedWrite("proposeSuggestedReply", () => proposeSuggestedReply(db(), { userId: user.id, threadId, suggestionId, index }));
+  if (result.ok) {
+    revalidatePath("/queue");
+    redirect(`/queue/${result.itemId}`);
+  }
+  if (result.error === "suggestion_not_found") redirect(backSuggested(threadId, "suggestion_gone"));
+  if (result.error === "suggestion_stale") redirect(backSuggested(threadId, "suggestion_stale"));
+  if (result.error === "not_found") {
+    // As for templates: account disconnected or thread deleted goes to the Inbox notice; otherwise
+    // the thread has no visible message any more, so the set no longer applies.
+    const own = await threadIsOwn(db(), user.id, threadId);
+    redirect(own ? backSuggested(threadId, "suggestion_stale") : ACCOUNT_DISCONNECTED_NOTICE);
+  }
+  redirect(backSuggested(threadId, result.error));
 }

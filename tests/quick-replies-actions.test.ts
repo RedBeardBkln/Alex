@@ -128,7 +128,8 @@ beforeEach(() => {
 
 describe("every quick reply action requires sign-in and the app's Origin before any write", () => {
   it("the thread action module exports only proposeTemplateReplyAction", () => {
-    expect(Object.keys(thread)).toEqual(["proposeTemplateReplyAction"]);
+    // QR2 (plan B.7): the AI suggestion click lives in the same module.
+    expect(Object.keys(thread).sort()).toEqual(["proposeSuggestedReplyAction", "proposeTemplateReplyAction"]);
   });
   for (const [name, action, make] of ACTIONS) {
     it(name, async () => {

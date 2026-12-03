@@ -319,8 +319,8 @@ export const approvalStatus = pgEnum("approval_status", [
 export const approvalSource = pgEnum("approval_source", ["owner", "ai"]);
 /**
  * Quick replies (QR1): how an item was started. `template`: a quick-reply template click (source
- * owner); `ai_draft`: an Opus draft (source ai); `ai_suggestion`: reserved for QR2's AI suggestions
- * (source ai). Not the HTTP Origin header (that is approvals/origin.ts). Not part of the content hash.
+ * owner); `ai_draft`: an Opus draft (source ai); `ai_suggestion`: a clicked AI suggested reply (QR2,
+ * source ai). Not the HTTP Origin header (that is approvals/origin.ts). Not part of the content hash.
  */
 export const approvalOrigin = pgEnum("approval_origin", ["template", "ai_draft", "ai_suggestion"]);
 
@@ -425,8 +425,8 @@ export const approvalRecipientCharges = pgTable(
 
 export const triageCategory = pgEnum("triage_category", ["needs_reply", "fyi", "newsletter", "notification", "promo", "spam_suspect"]);
 export const triageStatus = pgEnum("triage_status", ["ok", "refused", "invalid", "error", "skipped_cap"]);
-export const aiPurpose = pgEnum("ai_purpose", ["triage", "draft"]);
-/** `pending`: a draft call in flight (the single-flight marker, counted by the caps). */
+export const aiPurpose = pgEnum("ai_purpose", ["triage", "draft", "suggest"]);
+/** `pending`: a draft or suggest call in flight (the single-flight marker, counted by the caps). */
 export const aiCallStatus = pgEnum("ai_call_status", ["ok", "refused", "invalid", "error", "pending"]);
 
 /** One triage result per message and prompt version. Advisory only: nothing is hidden or moved. */
@@ -501,6 +501,10 @@ export const aiCalls = pgTable(
     index("ai_calls_user_created_idx").on(t.userId, t.createdAt),
     // At most one draft in flight per user and thread (review round 1, D4).
     uniqueIndex("ai_calls_draft_in_flight_uidx").on(t.userId, t.threadId).where(sql`${t.purpose} = 'draft' and ${t.status} = 'pending'`),
+    // At most one call in flight per user, thread and purpose (QR2). The predicate names no
+    // ai_purpose value: a value added by ALTER TYPE in the same migration transaction can't be used
+    // in it (55P04), and a ::text comparison isn't allowed in an index predicate (not immutable).
+    uniqueIndex("ai_calls_in_flight_uidx").on(t.userId, t.threadId, t.purpose).where(sql`${t.status} = 'pending'`),
   ],
 );
 
@@ -623,6 +627,49 @@ export const replyTemplates = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------------------------
+// Suggested replies (QR2): the latest set of AI suggestions per thread, made only when the owner
+// clicks "Suggest replies". Model output from attacker input: each string is cleaned and checked
+// in code (lib/quick-replies/suggestion-rules.ts) at write and again on every read. Replaced by the
+// next successful set; deleted with the thread, the message it answers, the account or the user.
+// ---------------------------------------------------------------------------------------------
+
+export const replySuggestions = pgTable(
+  "reply_suggestions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => connectedAccounts.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => mailThreads.id, { onDelete: "cascade" }),
+    /** The message the suggestions answer (the newest visible message when they were made). */
+    parentMessageId: uuid("parent_message_id")
+      .notNull()
+      .references(() => mailMessages.id, { onDelete: "cascade" }),
+    /** A JSON array of 1 to 3 strings; per-string rules are enforced in code. */
+    suggestions: jsonb("suggestions").notNull(),
+    model: text("model").notNull(),
+    promptVersion: text("prompt_version").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Only the latest set per thread (owner Q10).
+    uniqueIndex("reply_suggestions_thread_uidx").on(t.threadId),
+    // So a message delete's cascade doesn't scan the table.
+    index("reply_suggestions_parent_idx").on(t.parentMessageId),
+    check(
+      "reply_suggestions_shape_chk",
+      // CASE, so jsonb_array_length never runs on a non-array (Postgres doesn't promise AND order).
+      sql`CASE WHEN jsonb_typeof(${t.suggestions}) = 'array' THEN jsonb_array_length(${t.suggestions}) BETWEEN 1 AND 3 ELSE false END`,
+    ),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type ConnectedAccount = typeof connectedAccounts.$inferSelect;
 export type MailSyncState = typeof mailSyncState.$inferSelect;
@@ -636,3 +683,4 @@ export type AiCall = typeof aiCalls.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type AccountSignature = typeof accountSignatures.$inferSelect;
 export type ReplyTemplate = typeof replyTemplates.$inferSelect;
+export type ReplySuggestion = typeof replySuggestions.$inferSelect;

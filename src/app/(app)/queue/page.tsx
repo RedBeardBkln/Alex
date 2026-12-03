@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db";
+import { itemLabels } from "@/lib/approvals/item-labels";
 import { isNewMessage } from "@/lib/approvals/payload";
 import { listItems, QUEUE_TABS, type QueueTab } from "@/lib/approvals/service";
 import { requireUser } from "@/lib/session";
@@ -43,6 +44,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
           {rows.map((r) => {
             const p = r.payload as { to?: string[]; cc?: string[]; subject?: string };
             const recipients = [...(p.to ?? []), ...(p.cc ?? [])];
+            const labels = itemLabels(r);
             return (
               <li key={r.id}>
                 <Link href={`/queue/${r.id}`} className="block p-3 text-sm hover:bg-[var(--bg)]">
@@ -52,8 +54,8 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-[var(--muted)]">
                     <span>{isNewMessage(r.payload) ? "New email" : "Email reply"}</span>
-                    {r.source === "ai" && <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-xs text-[var(--text)]">AI draft</span>}
-                    {r.origin === "template" && <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">Quick reply</span>}
+                    {labels.badge && <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-xs text-[var(--text)]">{labels.badge}</span>}
+                    {labels.quickReply && <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">Quick reply</span>}
                     {r.accountLabel && (
                       <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">{r.accountLabel === "business" ? "Business" : "Personal"}</span>
                     )}

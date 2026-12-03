@@ -11,7 +11,7 @@ import { proposeTemplateReplyAction } from "./quick-reply-actions";
  */
 
 export const QUICK_REPLY_HELP =
-  "Saves a reply to the sender for your approval, with your signature and the quoted message. Nothing is sent until you approve it.";
+  "Saves a reply for your approval, to the same people as Reply, with your Gmail signature (when Alex has a copy) and the quoted message. Nothing is sent until you approve it.";
 
 /** Fixed messages for `?qr_error=`; unknown codes show nothing. Never typed or mail text. */
 export const QUICK_REPLY_ERRORS: Record<string, string> = {
