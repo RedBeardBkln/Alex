@@ -90,6 +90,30 @@ export const TRIAGE_RESERVED_COST_MICROS = costUsdMicros("claude-haiku-5-5", {
 })!;
 
 /**
+ * Worst-case cost of one suggested-replies call (QR2, plan B.6), derived like the triage reserve:
+ * Haiku 5.5 at SUGGEST_MAX_TOKENS 1,024 output, and the read_thread tool result (at most
+ * SUGGEST_THREAD_CAP, 12,000 code units, headers included, by construction) at one token per code
+ * unit, plus 2,000 tokens of prompt and structure. 14,000 × $0.10 + 1,024 × $0.50 per MTok = 1,912 µ$.
+ * The same assumptions A and B as the draft reserve apply.
+ * Keep in step with SUGGEST_MAX_TOKENS and SUGGEST_THREAD_CAP in src/lib/ai/prompts.ts (a test checks).
+ */
+export const SUGGEST_RESERVED_INPUT_TOKENS = 12_000 + 2_000;
+export const SUGGEST_RESERVED_OUTPUT_TOKENS = 1_024;
+export const SUGGEST_RESERVED_COST_MICROS = costUsdMicros("claude-haiku-5-5", {
+  inputTokens: SUGGEST_RESERVED_INPUT_TOKENS,
+  outputTokens: SUGGEST_RESERVED_OUTPUT_TOKENS,
+  cacheWriteTokens: 0,
+  cacheReadTokens: 0,
+})!;
+
+/** The reserve an in-flight (pending) or abandoned call of this purpose counts at. */
+export function reservedCostMicros(purpose: "triage" | "draft" | "suggest"): number {
+  if (purpose === "draft") return DRAFT_RESERVED_COST_MICROS;
+  if (purpose === "suggest") return SUGGEST_RESERVED_COST_MICROS;
+  return TRIAGE_RESERVED_COST_MICROS;
+}
+
+/**
  * Error codes after which the request may have reached Anthropic and been billed, but no usage came
  * back (round 4, B1). Such calls are recorded at the purpose's reserved worst case, as are draft
  * rows swept as `abandoned`. Definite refusals (spend limit, 429, other 4xx) stay at $0.
@@ -99,7 +123,7 @@ export const AMBIGUOUS_ERROR_CODES: readonly string[] = ["timeout", "aborted", "
 export const ESTIMATED_COST_CODES: readonly string[] = [...AMBIGUOUS_ERROR_CODES, "abandoned"];
 
 /** The reserved cost to record for a failed call, or null if its cost comes from the returned usage. */
-export function ambiguousFailureCost(purpose: "triage" | "draft", status: string, errorCode: string | null): number | null {
+export function ambiguousFailureCost(purpose: "triage" | "draft" | "suggest", status: string, errorCode: string | null): number | null {
   if (status !== "error" || errorCode === null || !AMBIGUOUS_ERROR_CODES.includes(errorCode)) return null;
-  return purpose === "draft" ? DRAFT_RESERVED_COST_MICROS : TRIAGE_RESERVED_COST_MICROS;
+  return reservedCostMicros(purpose);
 }

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
 import { extractAddresses } from "@/lib/approvals/addresses";
+import { itemLabels } from "@/lib/approvals/item-labels";
 import { outgoingBody } from "@/lib/approvals/payload";
 import { invisibleCharacters, linksNotInThread, newRecipients, subjectWarnings, type InvisibleFinding } from "@/lib/approvals/warnings";
 import { newRecipientLimit } from "@/lib/approvals/recipients";
@@ -157,6 +158,8 @@ export default async function QueueItemPage({
   const subjectWarning = subjectWarnings(shown.subject, parent?.subject ?? thread?.subject ?? null);
   // Phase 2c content warnings (plan §6.7): new recipients and invisible characters for every item, links for AI items.
   const isAi = item.source === "ai";
+  // QR2: the badge and the AI line by origin (an AI suggestion, or an Opus draft / legacy AI item).
+  const labels = itemLabels(item);
   const unknownRecipients = isNew ? [] : newRecipients([...shown.to, ...shown.cc], view.threadAddresses, view.ownAccounts);
   const bodyInvisible = invisibleCharacters(shown.bodyText);
   const quoteInvisible = invisibleCharacters(shown.quote?.included ? shown.quote.text : "");
@@ -192,13 +195,15 @@ export default async function QueueItemPage({
           <span>
             {isNew ? "New email" : "Email reply"} · {STATUS_LABEL[item.status]}
           </span>
-          {isAi && <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">AI draft</span>}
+          {labels.badge && (
+            <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">{labels.badge}</span>
+          )}
           {/* QR1: started from a quick reply template (stays after an Edit). */}
-          {item.origin === "template" && (
+          {labels.quickReply && (
             <span className="rounded-full border border-[var(--border)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">Quick reply</span>
           )}
         </p>
-        {isAi && <p className="mt-1 font-medium">Written by AI (Opus 5.5); check every line before approving.</p>}
+        {labels.aiLine && <p className="mt-1 font-medium">{labels.aiLine}</p>}
         <dl className="mt-3 grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2">
           <dt className="text-[var(--muted)]">From</dt>
           <dd>

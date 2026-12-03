@@ -282,9 +282,10 @@ Report the results to the tester; until then the pipeline records them as "not v
 
 ## 11. AI triage and reply drafts (Phase 2c)
 
-Alex uses the Claude API for two things:
+Alex uses the Claude API for three things:
 - **Triage:** Haiku 5.5 labels recent inbox mail with a category, a needs-reply flag and a one-line summary. This is advisory only: nothing is hidden or moved.
 - **Drafts:** Opus 5.5 writes a reply's body text, but only when you click **Draft reply with AI**. The draft becomes a pending queue item. Recipients, account, subject and threading are set by Alex, and nothing is sent until you approve it.
+- **Suggested replies (QR2):** Haiku 5.5 suggests up to three short replies, but only when you click **Suggest replies**; one click saves the one you pick as a pending queue item. See section 17.
 
 Without an API key every AI feature is off and the app shows "AI not configured". Everything else works as before.
 
@@ -308,6 +309,7 @@ DATABASE_URL='<the pooled connection string>' npm run db:migrate
 3. Optionally, override the daily caps with the `AI_*` variables listed in `.env.example`. The defaults (owner decision) are:
    - triage: 400 calls and $0.50 a day
    - drafts: 25 calls and $3.00 a day
+   - suggested replies (QR2): 50 calls and $0.20 a day
    - $3.50 a day overall
 
    A cap pauses that feature until midnight UTC.
@@ -331,7 +333,7 @@ This sends **one fixed synthetic email**, never real mail, through the same requ
    node --experimental-strip-types scripts/ai-smoke.mjs
    ```
 
-4. Expect two lines (`triage:` and `draft:`). Each should show `stop_reason=end_turn`, non-zero `input` and `output`, and a small `cost_estimate`: roughly $0.001 for triage, a few cents for the draft.
+4. Expect two lines (`triage:` and `draft:`; since QR2 a third, `suggest:`, see section 17.3). Each should show `stop_reason=end_turn`, non-zero `input` and `output`, and a small `cost_estimate`: roughly $0.001 for triage, a few cents for the draft.
 5. Close the shell (or run `unset ANTHROPIC_API_KEY`).
 
 Run `node --experimental-strip-types scripts/ai-smoke.mjs --dry-run` first if you only want to see that the requests build (no key, no call).
@@ -526,3 +528,46 @@ The automated tests use a fake sender, so this is the only check against Gmail.
 2. Open a conversation in one of your own accounts whose newest visible message came from **another of your own addresses** (so the reply goes only to you). Under **Quick replies**, click the button.
 3. The approval page opens. Check that it shows the "Quick reply" badge, the template's text, then the account's signature (or the "No signature" line), then the quoted message, and that To is the address you expect. Nothing has been sent yet.
 4. Approve it, and check that the email arrives in that other account with the text, signature and quote, in the same conversation.
+
+## 17. Suggested replies (QR2)
+
+On a conversation, **Suggest replies** makes one Claude Haiku 5.5 call over that conversation and shows up to three short replies as text; clicking **Use this reply** under one saves a normal reply for your approval (see "Suggested replies (QR2)" in `docs/ARCHITECTURE.md`). It uses the same `ANTHROPIC_API_KEY` as triage and drafts (section 11.2): there's no new Google scope, no reconnect, no new secret and no Google Cloud Console step. Without the key the section says "AI not configured".
+
+### 17.1 Database migration (before merging)
+
+**Run this before merging to `main`.** The new code reads the new table on every thread page, and every daily-cap check names the new `suggest` purpose, so until the migration is applied these fail: the thread page, the AI usage page, "Suggest replies", and every AI triage and draft call (their cap check runs first). Apply 0001–0007 first if they aren't applied yet (sections 6.0, 8, 11.1, 12.1, 14.1, 15.1 and 16.1); `npm run db:migrate` applies whatever is missing, in order. Migration `drizzle/0008_reply_suggestions.sql` only adds things, so the code already deployed keeps working after it:
+- the value `suggest` in the `ai_purpose` enum type
+- the table `reply_suggestions` (the latest set of suggestions per conversation), with four foreign keys (all cascade: to the user, the account, the conversation and the message the suggestions answer), one check constraint, one unique index and one index
+- the unique index `ai_calls_in_flight_uidx` on `ai_calls` (at most one call in flight per user, conversation and purpose). The existing `ai_calls_draft_in_flight_uidx` stays.
+
+It changes no existing column, type or row. Building the new index reads `ai_calls`, which is small; no existing row breaks it (the code already deployed never has two drafts in flight for one conversation).
+
+Git Bash:
+
+```bash
+DATABASE_URL='<the pooled connection string>' npm run db:migrate
+```
+
+PowerShell:
+
+```powershell
+$env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+```
+
+### 17.2 Daily caps (optional)
+
+Suggested replies have their own daily cap (owner decision): 50 calls and $0.20 a day, inside the $3.50 overall cap. To change it, set `AI_SUGGEST_MAX_CALLS_PER_DAY` and `AI_SUGGEST_MAX_USD_PER_DAY` in Vercel (Production), as for the other `AI_*` caps in section 11.2. Empty or invalid values mean the defaults. A cap pauses suggestions until midnight UTC, and the AI usage page shows today's suggestions against the cap.
+
+### 17.3 Smoke check (owner-run, before setting it live)
+
+The automated tests use fake providers, so this is the only check that the API accepts the new request. Run the smoke script exactly as in section 11.4. It now prints three lines: `triage:`, `draft:` and `suggest:`. The `suggest:` line should show `stop_reason=end_turn`, non-zero `input` and `output`, and a `cost_estimate` of roughly $0.001.
+
+If the `suggest:` line fails with `status=400`, the request shape needs changing: tell the developer. Until it is fixed every "Suggest replies" click fails with "AI suggestions failed; try again later." and is recorded at $0; drafts and triage are not affected. If it shows `stop_reason=max_tokens`, tell the developer too (the output limit may need raising).
+
+### 17.4 After merging: live check
+
+1. Open a conversation in one of your own accounts whose newest visible message came from **another of your own addresses** (so the reply goes only to you). Under **Suggested replies (AI)**, click **Suggest replies**. Within about 30 seconds, up to three short replies appear. None should contain a link, a web or email address, or a long number.
+2. Click **Use this reply** under one. The approval page opens. Check that it shows the "AI suggestion" badge and the line "Suggested by AI (Haiku 5.5); check it before approving.", the suggestion's text, then the account's signature (or the "No signature" line), then the quoted message, and that To is the address you expect. Nothing has been sent yet.
+3. Approve it, and check that the email arrives in that other account with the text, signature and quote, in the same conversation.
+4. Open **AI usage** and check the "Suggestions" line counts the call.
+5. Optionally, try a conversation in another language and note whether the suggestions are useful; Alex drops any suggestion with something that looks like a link or a number of 7 or more digits (also when split by spaces, dashes, dots or brackets), so a conversation about dates or phone numbers may get fewer suggestions, or none.

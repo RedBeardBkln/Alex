@@ -43,3 +43,13 @@ export interface DraftProvider {
   id: string;
   draft(input: DraftInput, signal: AbortSignal): Promise<DraftOutcome>;
 }
+
+/** Suggested replies (QR2): this thread only, oldest first, uncapped (buildSuggestRequest caps it). No owner instruction (Q7). */
+export type SuggestInput = { messages: ThreadTextMessage[] };
+/** `suggestions` is set only when status is ok: the usable ones, possibly none (the caller's gate turns none into invalid). */
+export type SuggestOutcome = { status: ProviderStatus; suggestions: string[] | null; errorCode: string | null; usage: AiUsage };
+
+export interface SuggestProvider {
+  id: string;
+  suggest(input: SuggestInput, signal: AbortSignal): Promise<SuggestOutcome>;
+}

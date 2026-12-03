@@ -43,6 +43,9 @@ const schema = z.object({
   AI_TRIAGE_MAX_USD_PER_DAY: optional,
   AI_DRAFT_MAX_CALLS_PER_DAY: optional,
   AI_DRAFT_MAX_USD_PER_DAY: optional,
+  /** Suggested replies (QR2): defaults 50 calls and $0.20 per UTC day, inside AI_MAX_USD_PER_DAY. Invalid values fall back. */
+  AI_SUGGEST_MAX_CALLS_PER_DAY: optional,
+  AI_SUGGEST_MAX_USD_PER_DAY: optional,
   AI_MAX_USD_PER_DAY: optional,
   // Compose (Phase 2d).
   /** First-time recipients the owner may approve per UTC day (default 10; 0 means none). Invalid values fall back to the default. */

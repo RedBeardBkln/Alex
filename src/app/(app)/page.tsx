@@ -61,8 +61,8 @@ export default async function AccountsPage({
 
       <p className="text-sm text-[var(--muted)]">
         Connecting a Google account lets Alex read its mail (the last 30 days, then new mail) and its Gmail signature,
-        store them here, send the mail to Anthropic&apos;s Claude for sorting and for drafts you ask for, and send emails
-        only after you approve them. It
+        store them here, send the mail to Anthropic&apos;s Claude for sorting and for drafts and suggested replies you
+        ask for, and send emails only after you approve them. It
         also requests Calendar and Drive access; today Calendar is used only to test the connection, and Drive isn&apos;t
         used. See the{" "}
         <a href="/privacy" className="underline">

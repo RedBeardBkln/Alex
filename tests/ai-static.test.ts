@@ -39,8 +39,10 @@ describe("AI code can only propose (AC2)", () => {
     const at = svc.indexOf("export async function proposeAiReply");
     expect(at).toBeGreaterThan(0);
     const body = svc.slice(at, svc.indexOf("\nexport ", at + 10));
-    // QR1 (plan A.7 step 9): deliberately tightened; the Opus draft is stored with origin ai_draft.
-    expect(body).toMatch(/proposeReply\([\s\S]*"ai",\s*"ai_draft",?\s*\)/);
+    // QR1 (plan A.7 step 9) tightened this to `"ai", "ai_draft"`; QR2 (plan B.9, deliberate): the origin
+    // is a parameter limited to the two AI origins, defaulting to the Opus draft's.
+    expect(body).toMatch(/proposeReply\([\s\S]*"ai",\s*origin,?\s*\)/);
+    expect(body).toMatch(/origin: "ai_draft" \| "ai_suggestion" = "ai_draft",/);
     expect(body).toMatch(/replyFormDefaults\(ctx, input\.mode\)/);
     const elsewhere = sources.filter((s) => s.file !== "lib/approvals/service.ts" && /source:\s*"ai"|,\s*"ai"\s*\)/.test(s.text) && !s.file.startsWith("app/"));
     expect(elsewhere.map((s) => s.file)).toEqual([]);
@@ -100,6 +102,64 @@ describe("quick replies (QR1, plan A.7 step 9): origin is chosen by code, never 
     for (const s of sources.filter((x) => x.file.startsWith("app/"))) {
       expect(s.text, s.file).not.toMatch(/"(ai_draft|ai_suggestion)"/);
       expect(s.text, s.file).not.toMatch(/formData\.get\(\s*"origin"|field\(formData, "origin"\)/);
+    }
+  });
+});
+
+describe("suggested replies (QR2, plan B.9): the AI suggestion origin and actions", () => {
+  const svc = sources.find((s) => s.file === "lib/approvals/service.ts")!.text;
+  const bodyOf = (text: string, fn: string) => {
+    const at = text.indexOf(`export async function ${fn}(`);
+    expect(at, fn).toBeGreaterThan(-1);
+    return text.slice(at, text.indexOf("\nexport ", at + 10));
+  };
+  /** Call sites of proposeAiReply( in a file, not counting its own definition. */
+  const aiReplyCalls = (text: string) => [...text.matchAll(/\bproposeAiReply\(/g)].filter((m) => !/function\s+$/.test(text.slice(Math.max(0, m.index - 20), m.index)));
+
+  it("proposeAiReply is called only by lib/ai/draft.ts (default origin) and by proposeSuggestedReply (ai_suggestion)", () => {
+    expect(sources.filter((s) => aiReplyCalls(s.text).length > 0).map((s) => s.file).sort()).toEqual(["lib/ai/draft.ts", "lib/approvals/service.ts"]);
+    const draft = sources.find((s) => s.file === "lib/ai/draft.ts")!.text;
+    expect(callArgCounts(draft, "proposeAiReply")).toEqual([2]);
+    expect(aiReplyCalls(svc)).toHaveLength(1);
+    const body = bodyOf(svc, "proposeSuggestedReply");
+    expect(aiReplyCalls(body)).toHaveLength(1);
+    expect(body).toMatch(/proposeAiReply\([\s\S]*,\s*"ai_suggestion",?\s*\)/);
+    expect(body).toMatch(/mode: "reply"/);
+    expect(body).toMatch(/body: text\b/);
+  });
+
+  it('the literal "ai_suggestion" appears in src only in the schema, service.ts and the labels helper', () => {
+    const hits = sources.filter((s) => /["'`]ai_suggestion["'`]/.test(s.text)).map((s) => s.file).sort();
+    expect(hits).toEqual(["db/schema.ts", "lib/approvals/item-labels.ts", "lib/approvals/service.ts"]);
+  });
+
+  it("src/lib/ai/suggest.ts proposes nothing and names no approve-side function", () => {
+    const s = sources.find((x) => x.file === "lib/ai/suggest.ts")!.text;
+    expect(s).not.toMatch(/\b(proposeAiReply|proposeReply|proposeSuggestedReply|approveItem|claimItem|approveAndSend|executeClaimed|recordOutcome|editItem)\b/);
+  });
+
+  const guardProblems = (text: string) => {
+    const exported = [...text.matchAll(/export async function (\w+)\([^)]*\)[^{]*\{\n\s*([^\n]+)/g)];
+    const problems = exported.filter((e) => e[2]!.trim() !== "const user = await requireActionUser();").map((e) => e[1]!);
+    if (exported.length === 0) problems.push("no exported action");
+    if (/export\s+(const|let|var|default|\{|function)/.test(text)) problems.push("non-async-function export");
+    return problems;
+  };
+
+  it("every exported function in ai-actions.ts starts with the guard (with positive controls)", () => {
+    const file = sources.find((s) => s.file === "app/(app)/inbox/[threadId]/ai-actions.ts")!.text;
+    expect([...file.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]).sort()).toEqual(["draftReplyAction", "suggestRepliesAction", "triageThreadAction"]);
+    expect(guardProblems(file)).toEqual([]);
+    const guard = "const user = await requireActionUser();";
+    const last = file.lastIndexOf(guard);
+    const mutants = {
+      "guard not first": file.slice(0, last) + 'const pre = formData.get("x");\n  ' + file.slice(last),
+      "guard removed": file.slice(0, last) + 'const user = { id: "x" };' + file.slice(last + guard.length),
+      "a non-async export": `${file}\nexport function x() {}\n`,
+    };
+    for (const [name, text] of Object.entries(mutants)) {
+      expect(text, name).not.toBe(file);
+      expect(guardProblems(text).length, name).toBeGreaterThan(0);
     }
   });
 });

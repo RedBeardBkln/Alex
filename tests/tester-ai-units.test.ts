@@ -248,10 +248,20 @@ describe("AI Server Actions: guard first, AI code only via dynamic import", () =
     // Line endings normalised (phase-2-followups-1 round 2, O3): a CRLF checkout (core.autocrlf=true) must pass too.
     const actions = readFileSync(path.join(root, "inbox", "[threadId]", "ai-actions.ts"), "utf8").replace(/\r\n/g, "\n");
     const exported = [...actions.matchAll(/export async function (\w+)\(formData: FormData\) \{\n\s*([^\n]+)/g)].map((x) => [x[1], x[2]!.trim()]);
-    expect(exported.map(([n]) => n).sort()).toEqual(["draftReplyAction", "triageThreadAction"]);
+    // QR2 (tester, 2026-12-02): plan B.6 adds suggestRepliesAction to this module. The exact set of
+    // action names stays pinned, and every `export` in the file must be one of the matched functions
+    // (so an action with another signature, or an `export const`, can't slip past the guard check).
+    const names = ["draftReplyAction", "suggestRepliesAction", "triageThreadAction"];
+    expect(exported.map(([n]) => n).sort()).toEqual(names);
+    expect(actions.match(/^export\b/gm)).toHaveLength(names.length);
     for (const [n, first] of exported) expect(first, n).toBe("const user = await requireActionUser();");
     expect(actions).not.toMatch(/^import[^;]*@\/lib\/ai(\/|["'])/m);
-    expect(actions.match(/await import\("@\/lib\/ai\/runtime"\)/g)).toHaveLength(2);
+    expect(actions).not.toMatch(/^export[^;]*from\s/m);
+    // The AI code is reached only by a dynamic import of the runtime, one per action, and no other
+    // dynamic import exists in the file (e.g. of @/lib/ai/suggest or the SDK directly).
+    expect(actions.match(/await import\("@\/lib\/ai\/runtime"\)/g)).toHaveLength(names.length);
+    expect(actions.match(/\bimport\s*\(/g)).toHaveLength(names.length);
+    expect(actions).not.toMatch(/@anthropic-ai/);
     const guard = readFileSync(path.join(root, "action-guard.ts"), "utf8").replace(/\r\n/g, "\n");
     expect(guard).toMatch(/const user = await requireUser\(\);\n\s*if \(!isAllowedOrigin\(\(await headers\(\)\)\.get\("origin"\), env\(\)\.APP_URL\)\) throw new ForbiddenOriginError\(\);/);
   });

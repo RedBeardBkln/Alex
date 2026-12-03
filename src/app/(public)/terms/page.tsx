@@ -28,9 +28,9 @@ export default function TermsPage() {
           . You can remove Alex&apos;s access from your Google Account at any time.
         </li>
         <li>
-          <strong>AI can be wrong.</strong> Summaries, categories and drafts are written by an AI model and may be
-          inaccurate. Alex never sends anything by itself: the owner reviews and approves every email and is responsible
-          for what is sent.
+          <strong>AI can be wrong.</strong> Summaries, categories, drafts and suggested replies are written by an AI
+          model and may be inaccurate. Alex never sends anything by itself: the owner reviews and approves every email
+          and is responsible for what is sent.
         </li>
         <li>
           <strong>No guarantees.</strong> Alex is provided as is, without any warranty, and may change or stop at any

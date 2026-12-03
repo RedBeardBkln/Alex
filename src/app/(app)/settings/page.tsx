@@ -112,7 +112,7 @@ function QuickRepliesSection({ templates }: { templates: readonly TemplateRow[] 
       <h2 className="text-lg font-semibold">Quick replies</h2>
       <p className="text-sm text-[var(--muted)]">
         Short replies you can save for approval with one click on a conversation. The same list is used for every account. Alex
-        adds your Gmail signature and the quoted message, so don&apos;t add a sign-off.
+        adds your Gmail signature (when it has a copy) and the quoted message, so don&apos;t add a sign-off.
       </p>
       {templates.length > 0 && (
         <ol className="space-y-4">

@@ -280,7 +280,7 @@ describe("pricing (AC6), hand-computed", () => {
 describe("caps configuration (AC7)", () => {
   it("defaults, valid overrides, and invalid overrides falling back", () => {
     const none = { AI_TRIAGE_MAX_CALLS_PER_DAY: undefined, AI_TRIAGE_MAX_USD_PER_DAY: undefined, AI_DRAFT_MAX_CALLS_PER_DAY: undefined, AI_DRAFT_MAX_USD_PER_DAY: undefined, AI_MAX_USD_PER_DAY: undefined };
-    expect(aiCaps(none)).toEqual({ triageCalls: 400, triageMicros: 500_000, draftCalls: 25, draftMicros: 3_000_000, totalMicros: 3_500_000 });
+    expect(aiCaps(none)).toEqual({ triageCalls: 400, triageMicros: 500_000, draftCalls: 25, draftMicros: 3_000_000, suggestCalls: 50, suggestMicros: 200_000, totalMicros: 3_500_000 });
     expect(aiCaps({ ...none, AI_TRIAGE_MAX_CALLS_PER_DAY: "10", AI_DRAFT_MAX_USD_PER_DAY: "1.25" })).toMatchObject({ triageCalls: 10, draftMicros: 1_250_000 });
     expect(aiCaps({ ...none, AI_TRIAGE_MAX_CALLS_PER_DAY: "1.5", AI_MAX_USD_PER_DAY: "-1", AI_DRAFT_MAX_CALLS_PER_DAY: "lots" })).toMatchObject({ triageCalls: 400, totalMicros: 3_500_000, draftCalls: 25 });
     expect(DEFAULT_CAPS.totalUsd).toBe(3.5);

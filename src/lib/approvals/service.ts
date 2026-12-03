@@ -7,6 +7,7 @@ import { audit } from "@/lib/audit";
 import { lockAccountForWrite } from "@/lib/db-locks";
 import { MAX_BODY_CHARS, isValidSubject, replySubject, replyThreading } from "@/lib/gmail/compose";
 import { enqueueOutbound } from "@/lib/gmail/store";
+import { getSuggestionSet } from "@/lib/quick-replies/suggestions";
 import { getTemplate } from "@/lib/quick-replies/templates";
 import { currentSignature, signatureSnapshot, type SignatureSnapshot } from "@/lib/signatures/store";
 import { extractAddresses, MAX_RECIPIENTS, parseRecipientInput, replyDefaults, replyToDiffers, type ParentHeaders } from "./addresses";
@@ -433,6 +434,8 @@ export function newerDigest(ids: readonly string[]): string {
  * Reply / Reply-all defaults, the subject is the default "Re:" subject, threading is derived from
  * the stored parent, and the quote is included (owner Q7). It goes through proposeReply, so the
  * same validation applies, and the item is `pending` with `source: ai` until the owner approves it.
+ * `origin` (QR2) records where the text came from: an Opus draft (the default, draft.ts) or a
+ * clicked AI suggestion (proposeSuggestedReply). Server Actions never pass it.
  */
 /** Longest AI-written body accepted (plan §6.5). */
 export const AI_BODY_CAP = 20_000;
@@ -440,6 +443,7 @@ export const AI_BODY_CAP = 20_000;
 export async function proposeAiReply(
   ex: Executor,
   input: { userId: string; threadId: string; parentMessageId?: string; mode: "reply" | "all"; body: string },
+  origin: "ai_draft" | "ai_suggestion" = "ai_draft",
 ): Promise<{ ok: true; itemId: string } | { ok: false; error: InputError }> {
   // The gate checks the model's body itself (review round 1, D3): controls other than newline and
   // tab removed, at most AI_BODY_CAP characters, and not empty or whitespace-only.
@@ -461,7 +465,7 @@ export async function proposeAiReply(
       includeQuote: true,
     },
     "ai",
-    "ai_draft",
+    origin,
   );
 }
 
@@ -497,6 +501,28 @@ export async function proposeTemplateReply(
     "owner",
     "template",
   );
+}
+
+/**
+ * Suggested replies (QR2, plan B.6): the only entry point for a click on an AI suggestion. The form
+ * posts the thread id, the set id and an index, nothing else. The text is the stored suggestion,
+ * read by the user's id and re-checked with today's rules (getSuggestionSet). The parent is the
+ * thread's newest visible message, and it must be the message the set answers: otherwise a newer
+ * message arrived (or the parent moved to Trash or Spam) and nothing is saved. The item is made by
+ * proposeAiReply (source ai, origin ai_suggestion): Reply defaults, the "Re:" subject, the quote and
+ * the current signature, all decided in code, and `pending` until the owner approves it.
+ */
+export async function proposeSuggestedReply(
+  ex: Executor,
+  input: { userId: string; threadId: string; suggestionId: string; index: number },
+): Promise<{ ok: true; itemId: string } | { ok: false; error: InputError | "suggestion_not_found" | "suggestion_stale" }> {
+  const set = await getSuggestionSet(ex, input.userId, input.suggestionId);
+  const text = set && set.threadId === input.threadId && Number.isInteger(input.index) && input.index >= 0 ? set.suggestions[input.index] : undefined;
+  if (!set || text === undefined) return { ok: false, error: "suggestion_not_found" };
+  const ctx = await replyContext(ex, input.userId, input.threadId);
+  if (!ctx) return { ok: false, error: "not_found" };
+  if (ctx.parent.id !== set.parentMessageId) return { ok: false, error: "suggestion_stale" };
+  return proposeAiReply(ex, { userId: input.userId, threadId: input.threadId, parentMessageId: ctx.parent.id, mode: "reply", body: text }, "ai_suggestion");
 }
 
 /** True if the thread exists and is the user's (and its account is still connected). One row. */

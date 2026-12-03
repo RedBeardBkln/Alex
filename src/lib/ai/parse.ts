@@ -1,4 +1,5 @@
 import { sliceOnCodePoint, stripAllControls, stripInvisible, wellFormed } from "@/lib/approvals/text";
+import { usableSuggestions } from "@/lib/quick-replies/suggestion-rules";
 import { TRIAGE_CATEGORIES, type TriageResult } from "./types";
 
 /**
@@ -63,4 +64,17 @@ export function parseDraftOutput(text: string): { body: string; notes: string } 
 function cleanSummaryLike(s: string, cap: number): string {
   const plain = stripInvisible(stripAllControls(wellFormed(s).replace(/\r\n?/g, "\n"))).trim();
   return sliceOnCodePoint(plain, cap).trim();
+}
+
+/**
+ * Suggested replies (QR2, plan B.6): exactly the key `suggestions`, an array whose items are all
+ * strings (anything else is schema-invalid: null). Returns the usable ones (suggestion-rules.ts),
+ * possibly none; the caller turns none into `invalid`/`no_usable_suggestions`.
+ */
+export function parseSuggestOutput(text: string): string[] | null {
+  const o = parseObject(text, ["suggestions"]);
+  if (!o || !Array.isArray(o.suggestions)) return null;
+  const list: unknown[] = o.suggestions;
+  if (!list.every((s) => typeof s === "string")) return null;
+  return usableSuggestions(list);
 }
