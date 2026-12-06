@@ -1,6 +1,7 @@
 import type { MailTriage } from "@/db/schema";
 import { AiDraftButtons } from "./ai-draft-buttons";
 import { draftReplyAction, triageThreadAction } from "./ai-actions";
+import { ASSISTANT_UNAVAILABLE_TEXT, SendAsRadio, type AssistantChoice } from "../../send-as-ui";
 
 /**
  * Phase 2c AI panel on the thread page: the triage result (a suggestion) and "Draft reply with
@@ -23,6 +24,7 @@ const DRAFT_ERRORS: Record<string, string> = {
   not_found: "This thread is no longer available.",
   proposal: "The draft couldn't be saved (for example no readable recipient). Write the reply yourself.",
   account_disconnected: "The account was disconnected while the draft was being written. Nothing was saved.",
+  assistant_unavailable: ASSISTANT_UNAVAILABLE_TEXT,
 };
 const TRIAGE_OUTCOMES: Record<string, string> = {
   triaged: "Triaged.",
@@ -41,9 +43,12 @@ export type AiPanelProps = {
   triage: Pick<MailTriage, "status" | "category" | "needsReply" | "summary"> | null;
   aiError?: string;
   aiTriage?: string;
+  /** Send-as-assistant: the thread account's address and its available assistant (the "Send as" choice is shown only then). */
+  ownerAddress?: string;
+  assistant?: Pick<AssistantChoice, "name" | "address"> | null;
 };
 
-export function AiPanel({ threadId, configured, draftCapped, triage, aiError, aiTriage }: AiPanelProps) {
+export function AiPanel({ threadId, configured, draftCapped, triage, aiError, aiTriage, ownerAddress, assistant }: AiPanelProps) {
   const disabledReason = !configured ? "AI not configured." : draftCapped ? DRAFT_ERRORS.capped : null;
   return (
     <section id="ai" className="space-y-3 rounded-lg border border-[var(--border)] p-4 text-sm">
@@ -86,6 +91,7 @@ export function AiPanel({ threadId, configured, draftCapped, triage, aiError, ai
             <span className="text-[var(--muted)]">Optional instruction for the AI (only your words; the email itself is never treated as instructions)</span>
             <textarea name="instruction" rows={2} maxLength={2_000} className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2" />
           </label>
+          {assistant && ownerAddress && <SendAsRadio ownerAddress={ownerAddress} assistant={assistant} value="me" legend="Draft to send as" />}
           <AiDraftButtons />
           <p className="text-xs text-[var(--muted)]">
             The AI writes only the text. Recipients, account and subject are set by Alex, and nothing is sent until you approve it in the Queue. Drafting can take up to a minute.

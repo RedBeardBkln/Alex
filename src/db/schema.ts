@@ -655,9 +655,15 @@ export const replySuggestions = pgTable(
     suggestions: jsonb("suggestions").notNull(),
     model: text("model").notNull(),
     promptVersion: text("prompt_version").notNull(),
+    /**
+     * Send-as-assistant: who the set was written for, chosen by the owner on the "Suggest replies"
+     * button (`me` or `assistant`). A click sends as this sender; never chosen by model output.
+     */
+    sender: text("sender").notNull().default("me"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check("reply_suggestions_sender_chk", sql`${t.sender} IN ('me', 'assistant')`),
     // Only the latest set per thread (owner Q10).
     uniqueIndex("reply_suggestions_thread_uidx").on(t.threadId),
     // So a message delete's cascade doesn't scan the table.
@@ -667,6 +673,57 @@ export const replySuggestions = pgTable(
       // CASE, so jsonb_array_length never runs on a non-array (Postgres doesn't promise AND order).
       sql`CASE WHEN jsonb_typeof(${t.suggestions}) = 'array' THEN jsonb_array_length(${t.suggestions}) BETWEEN 1 AND 3 ELSE false END`,
     ),
+  ],
+);
+
+// ---------------------------------------------------------------------------------------------
+// Send as the assistant: one assistant identity per connected account, edited by the owner on
+// /settings. The alias must be a send-as address of that account that Gmail lists as `accepted`
+// (checked with settings.sendAs.get; Alex never writes Gmail settings). The assistant's signature
+// isn't stored: it is built from these fields (src/lib/assistant/identity.ts). Deleted with the
+// account (Disconnect) or the user. Text plus CHECK (no enum), so the migration adds no enum value.
+// ---------------------------------------------------------------------------------------------
+
+export const assistantIdentities = pgTable(
+  "assistant_identities",
+  {
+    accountId: uuid("account_id")
+      .primaryKey()
+      .references(() => connectedAccounts.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Turned on by the owner; only possible while `alias_state` is `verified` (CHECK). */
+    enabled: boolean("enabled").notNull().default(false),
+    aliasAddress: text("alias_address").notNull(),
+    displayName: text("display_name").notNull(),
+    title: text("title").notNull(),
+    company: text("company").notNull(),
+    website: text("website").notNull(),
+    /** How the assistant refers to the owner in AI drafts (owner Q1: required in the form). */
+    ownerReference: text("owner_reference"),
+    /** Result of the last definite check: verified, pending, not_found, primary or mismatch. NULL: never checked. */
+    aliasState: text("alias_state"),
+    /** Content-free code of the most recent failed check (the signature code format); cleared by a definite result. */
+    aliasErrorCode: text("alias_error_code"),
+    aliasCheckedAt: timestamp("alias_checked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // An alias can't be configured on two of the user's accounts.
+    uniqueIndex("assistant_identities_user_alias_uidx").on(t.userId, sql`lower(${t.aliasAddress})`),
+    // NULL-safe: a plain `alias_state = 'verified'` is NULL for a never-checked row, and a CHECK
+    // passes on NULL (tester round 1, D1).
+    check("assistant_identities_enabled_chk", sql`NOT ${t.enabled} OR ${t.aliasState} IS NOT DISTINCT FROM 'verified'`),
+    check("assistant_identities_alias_state_chk", sql`${t.aliasState} IS NULL OR ${t.aliasState} IN ('verified', 'pending', 'not_found', 'primary', 'mismatch')`),
+    check("assistant_identities_alias_len_chk", sql`char_length(${t.aliasAddress}) BETWEEN 3 AND 254`),
+    check("assistant_identities_display_name_len_chk", sql`char_length(${t.displayName}) BETWEEN 1 AND 40`),
+    check("assistant_identities_title_len_chk", sql`char_length(${t.title}) BETWEEN 1 AND 60`),
+    check("assistant_identities_company_len_chk", sql`char_length(${t.company}) BETWEEN 1 AND 100`),
+    check("assistant_identities_website_len_chk", sql`char_length(${t.website}) BETWEEN 1 AND 200`),
+    check("assistant_identities_owner_reference_len_chk", sql`${t.ownerReference} IS NULL OR char_length(${t.ownerReference}) BETWEEN 1 AND 60`),
+    check("assistant_identities_error_code_chk", sql`${t.aliasErrorCode} IS NULL OR ${t.aliasErrorCode} ~ '^[A-Za-z0-9_.:-]{1,80}$'`),
   ],
 );
 
@@ -684,3 +741,4 @@ export type Task = typeof tasks.$inferSelect;
 export type AccountSignature = typeof accountSignatures.$inferSelect;
 export type ReplyTemplate = typeof replyTemplates.$inferSelect;
 export type ReplySuggestion = typeof replySuggestions.$inferSelect;
+export type AssistantIdentity = typeof assistantIdentities.$inferSelect;

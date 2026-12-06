@@ -1,5 +1,6 @@
 import { db } from "@/db";
 import { listAccounts } from "@/lib/accounts";
+import { assistantFor } from "@/lib/assistant/store";
 import { requireUser } from "@/lib/session";
 import { ComposeForm } from "./compose-form";
 
@@ -14,9 +15,20 @@ export const dynamic = "force-dynamic";
  */
 export default async function ComposePage() {
   const user = await requireUser();
-  const accounts = (await listAccounts(db(), user.id))
-    .filter((a) => a.provider === "google")
-    .map((a) => ({ id: a.id, email: a.email, label: a.label, active: a.status === "active" }));
+  const google = (await listAccounts(db(), user.id)).filter((a) => a.provider === "google");
+  // Send-as-assistant: an account's assistant is offered only while available (the server re-checks on save).
+  const accounts = await Promise.all(
+    google.map(async (a) => {
+      const available = a.status === "active" ? await assistantFor(db(), user.id, a.id) : null;
+      return {
+        id: a.id,
+        email: a.email,
+        label: a.label,
+        active: a.status === "active",
+        assistant: available ? { name: available.displayName, address: available.aliasAddress } : null,
+      };
+    }),
+  );
 
   return (
     <div className="space-y-4">

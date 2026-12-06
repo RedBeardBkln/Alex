@@ -75,7 +75,8 @@ describe("reply form preview and fixed notes", () => {
     const compose = renderToStaticMarkup(createElement(ComposeForm, { accounts: [] }));
     expect(text(compose)).toContain(COMPOSE_SIGNATURE_NOTE);
     expect([...compose.matchAll(/name="([^"]+)"/g)].map((m) => m[1])).not.toContain("signature");
-    expect(EDIT_SIGNATURE_NOTE).toBe("Saving adds this account's current Gmail signature.");
+    // Send-as-assistant (plan §4.8): the Edit note covers both senders.
+    expect(EDIT_SIGNATURE_NOTE).toBe("Saving adds the current signature for the sender you choose.");
   });
 });
 
@@ -165,7 +166,7 @@ describe.skipIf(!testDbUrl)("Accounts page and approval page (Postgres)", () => 
     const t = text(html);
     expect(t).toContain("Includes your Gmail signature (plain text).");
     expect(t).not.toContain("Your Gmail signature has changed since this was saved.");
-    expect(text(await item(it0.id, true))).toContain("Saving adds this account's current Gmail signature.");
+    expect(text(await item(it0.id, true))).toContain("Saving adds the current signature for the sender you choose.");
   });
 
   it("approval page: none available; changed since saved (open items only); invisible characters warned", async () => {

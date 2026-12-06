@@ -29,7 +29,8 @@ export default function AboutPage() {
         <li>
           <strong>Reply drafts and new emails.</strong> The owner can write replies and new emails, or ask Alex to draft
           a reply with AI or to suggest a few short replies with AI. Alex adds the signature set in Gmail to each one, as
-          plain text.
+          plain text. On an account where the owner has set up an assistant address, the owner can instead send an email
+          as their assistant, with the assistant&apos;s own signature, which the owner writes in Alex.
         </li>
         <li>
           <strong>Tasks.</strong> The owner keeps a to-do list in Alex, with deadlines, and can add a task from an email.

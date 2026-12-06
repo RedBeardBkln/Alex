@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { REPLY_ERRORS, ReplyFormFields } from "./reply-form-fields";
+import type { AssistantChoice } from "../../send-as-ui";
 import type { SignaturePreviewData } from "../../signature-ui";
 
 /**
@@ -17,10 +18,12 @@ export type ReplyFormProps = {
   defaults: { to: string[]; cc: string[]; subject: string; unreadable: number; hasQuote: boolean };
   /** Phase email-signatures: the stored signature of the thread's account, for the preview. */
   signature?: SignaturePreviewData;
+  /** Send-as-assistant: the account's available assistant, or null/omitted (no "Send as" choice). */
+  assistant?: AssistantChoice | null;
   error?: string;
 };
 
-export function ReplyForm({ threadId, parentMessageId, account, mode, defaults, signature, error }: ReplyFormProps) {
+export function ReplyForm({ threadId, parentMessageId, account, mode, defaults, signature, assistant, error }: ReplyFormProps) {
   return (
     <section className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
       <div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
@@ -37,7 +40,15 @@ export function ReplyForm({ threadId, parentMessageId, account, mode, defaults, 
           {REPLY_ERRORS[error] ?? "The reply couldn't be saved."}
         </p>
       )}
-      <ReplyFormFields threadId={threadId} parentMessageId={parentMessageId} mode={mode} account={account} defaults={defaults} signature={signature} />
+      <ReplyFormFields
+        threadId={threadId}
+        parentMessageId={parentMessageId}
+        mode={mode}
+        account={account}
+        defaults={defaults}
+        signature={signature}
+        assistant={assistant}
+      />
     </section>
   );
 }

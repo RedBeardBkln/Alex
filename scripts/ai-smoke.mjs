@@ -5,7 +5,8 @@
 //
 // - Set the key only in the shell you run this from: never in a file, the repo or chat.
 // - It sends one fixed synthetic email through the real triage, draft and suggested-replies request
-//   builders (src/lib/ai/prompts.ts): two Haiku 5.5 calls and one Opus 5.5 call.
+//   builders (src/lib/ai/prompts.ts): three Haiku 5.5 calls and two Opus 5.5 calls (the draft and the
+//   suggestions also in the assistant voice, send-as-assistant, with a fixed synthetic identity).
 // - It has no database access and reads no real mail.
 // - It prints only the stop reason, the usage numbers and the estimated cost, never model output.
 import Anthropic from "@anthropic-ai/sdk";
@@ -27,10 +28,14 @@ const SAMPLE = {
 const triage = prompts.buildTriageRequest({ message: SAMPLE });
 const draft = prompts.buildDraftRequest({ messages: [SAMPLE], ownerInstruction: "Say Wednesday works." });
 const suggest = prompts.buildSuggestRequest({ messages: [SAMPLE] });
+// Send-as-assistant: a fixed synthetic identity (no real name, company or address).
+const VOICE = { assistantName: "Sample", title: "Executive Assistant", company: "Example Company", ownerReference: "Ms Example" };
+const draftAssistant = prompts.buildDraftRequest({ messages: [SAMPLE], ownerInstruction: "Say Wednesday works.", voice: VOICE });
+const suggestAssistant = prompts.buildSuggestRequest({ messages: [SAMPLE], voice: VOICE });
 
 const dryRun = process.argv.includes("--dry-run");
 if (dryRun) {
-  for (const [name, req] of [["triage", triage], ["draft", draft], ["suggest", suggest]]) {
+  for (const [name, req] of [["triage", triage], ["draft", draft], ["suggest", suggest], ["draft-assistant", draftAssistant], ["suggest-assistant", suggestAssistant]]) {
     console.log(`${name}: model ${req.model}, max_tokens ${req.max_tokens}, effort ${req.output_config.effort}, ${req.messages.length} turns, request ${JSON.stringify(req).length} characters`);
   }
   process.exit(0);
@@ -69,3 +74,5 @@ async function run(name, req) {
 await run("triage", triage);
 await run("draft", draft);
 await run("suggest", suggest);
+await run("draft-assistant", draftAssistant);
+await run("suggest-assistant", suggestAssistant);

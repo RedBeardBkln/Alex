@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Executor } from "@/db";
-import { approvalItems, approvalRecipientCharges, connectedAccounts, mailMessages, type ApprovalItem } from "@/db/schema";
+import { approvalItems, approvalRecipientCharges, assistantIdentities, connectedAccounts, mailMessages, type ApprovalItem } from "@/db/schema";
 import { addressKey, extractAddresses } from "./addresses";
 import { isNewMessage } from "./payload";
 import { recipientKeys } from "./recipients";
@@ -9,7 +9,7 @@ import { recipientKeys } from "./recipients";
  * "Seen" addresses for the daily first-time-recipient cap (Phase 2d, owner Q3 and Q4). User-scoped,
  * across all of the user's accounts. An address is seen if it equals, case-insensitively and as a
  * whole address read by `extractAddresses` (never a substring), one of:
- * (a) the user's connected account addresses
+ * (a) the user's connected account addresses, and their assistant alias addresses (send-as-assistant)
  * (b) a To or Cc address of a stored message with is_sent = true
  * (c) a To or Cc address of the approved payload of a succeeded `email.send` item
  * (d) a From or Reply-To address of a stored inbound message not labelled SPAM or TRASH
@@ -53,6 +53,11 @@ export async function seenAddresses(ex: Executor, userId: string, candidates: st
   const accounts = await ex.select({ email: connectedAccounts.email }).from(connectedAccounts).where(eq(connectedAccounts.userId, userId));
   for (const a of accounts) {
     const k = addressKey(a.email.trim());
+    if (want.has(k)) seen.add(k);
+  }
+  const aliases = await ex.select({ alias: assistantIdentities.aliasAddress }).from(assistantIdentities).where(eq(assistantIdentities.userId, userId));
+  for (const a of aliases) {
+    const k = addressKey(a.alias.trim());
     if (want.has(k)) seen.add(k);
   }
 

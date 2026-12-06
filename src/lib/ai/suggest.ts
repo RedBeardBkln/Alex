@@ -5,11 +5,12 @@ import { aiCaps, type Caps } from "@/lib/ai-ledger/config";
 import { ambiguousFailureCost } from "@/lib/ai-ledger/pricing";
 import { auditCapReachedOnce, auditProviderErrorDeduped, emptyUsage, finishAiCall, SPEND_LIMIT_CODE, startAiCall, type AiUsage } from "@/lib/ai-ledger/ledger";
 import { replyContext } from "@/lib/approvals/service";
+import { assistantFor } from "@/lib/assistant/store";
 import { audit } from "@/lib/audit";
 import { auditForAccount, lockAccountForWrite } from "@/lib/db-locks";
 import { usableSuggestions } from "@/lib/quick-replies/suggestion-rules";
 import { threadForDraft } from "./draft";
-import { SUGGEST_MODEL, SUGGEST_PROMPT_VERSION } from "./prompts";
+import { SUGGEST_ASSISTANT_PROMPT_VERSION, SUGGEST_MODEL, SUGGEST_PROMPT_VERSION } from "./prompts";
 import type { SuggestOutcome, SuggestProvider } from "./types";
 
 /**
@@ -36,7 +37,8 @@ export type SuggestCode =
   | "error"
   | "no_usable"
   | "stale"
-  | "account_disconnected";
+  | "account_disconnected"
+  | "assistant_unavailable";
 
 export type SuggestResult = { ok: true; count: number } | { ok: false; code: SuggestCode };
 
@@ -59,6 +61,8 @@ export type FinishSuggestInput = {
   providerError?: string | null;
   /** The usable suggestions to store (status ok only). */
   suggestions?: string[] | null;
+  /** Send-as-assistant: who the set is for (stored with it). Omitted: the owner. */
+  sender?: "me" | "assistant";
 };
 
 type Closed = { accountLive: boolean; stale: boolean; costUsdMicros: number | null };
@@ -88,6 +92,8 @@ async function closeSuggestCall(tx: Executor, input: FinishSuggestInput, account
       stale = true;
     } else {
       const now = new Date();
+      const sender = input.sender === "assistant" ? "assistant" : "me";
+      const promptVersion = sender === "assistant" ? SUGGEST_ASSISTANT_PROMPT_VERSION : SUGGEST_PROMPT_VERSION;
       // Only the latest set per thread (owner Q10): a new set replaces the old one, under a fresh id,
       // so a "Use this reply" form rendered for the old set gets suggestion_gone instead of picking
       // a text from the new set the owner never saw (QR2 round 2, D1).
@@ -100,7 +106,8 @@ async function closeSuggestCall(tx: Executor, input: FinishSuggestInput, account
           parentMessageId: input.parentMessageId,
           suggestions: toStore,
           model: input.usage.model || SUGGEST_MODEL,
-          promptVersion: SUGGEST_PROMPT_VERSION,
+          promptVersion,
+          sender,
           createdAt: now,
         })
         .onConflictDoUpdate({
@@ -112,7 +119,8 @@ async function closeSuggestCall(tx: Executor, input: FinishSuggestInput, account
             parentMessageId: input.parentMessageId,
             suggestions: toStore,
             model: input.usage.model || SUGGEST_MODEL,
-            promptVersion: SUGGEST_PROMPT_VERSION,
+            promptVersion,
+            sender,
             createdAt: now,
           },
         });
@@ -154,13 +162,16 @@ export async function finishSuggestCall(ex: Executor, input: FinishSuggestInput)
   });
 }
 
-export async function suggestReplies(deps: SuggestDeps, input: { userId: string; threadId: string }): Promise<SuggestResult> {
+export async function suggestReplies(deps: SuggestDeps, input: { userId: string; threadId: string; sendAs?: "me" | "assistant" }): Promise<SuggestResult> {
   const now = (deps.now ?? (() => new Date()))();
   if (!deps.provider) return { ok: false, code: "not_configured" };
   // No parent id: the newest visible message (not in Trash or Spam), as the page shows it.
   const ctx = await replyContext(deps.db, input.userId, input.threadId);
   if (!ctx) return { ok: false, code: "not_found" };
   const accountId = ctx.account.id;
+  // Send-as-assistant (plan §4.6): as for drafts, refused before any ai_calls row or model call.
+  const assistant = input.sendAs === "assistant" ? await assistantFor(deps.db, input.userId, accountId) : null;
+  if (input.sendAs === "assistant" && !assistant) return { ok: false, code: "assistant_unavailable" };
 
   const start = await startAiCall(deps.db, {
     purpose: "suggest",
@@ -178,9 +189,17 @@ export async function suggestReplies(deps: SuggestDeps, input: { userId: string;
     await auditCapReachedOnce(deps.db, input.userId, "suggest", start.cap, now);
     return { ok: false, code: "capped" };
   }
-  const base = { callId: start.callId, userId: input.userId, accountId, threadId: input.threadId, parentMessageId: ctx.parent.id };
+  const base = {
+    callId: start.callId,
+    userId: input.userId,
+    accountId,
+    threadId: input.threadId,
+    parentMessageId: ctx.parent.id,
+    ...(assistant ? { sender: "assistant" as const } : {}),
+  };
 
-  if (!(await auditForAccount(deps.db, { userId: input.userId, accountId, action: "ai.suggest_requested", detail: { threadId: input.threadId } }))) {
+  const requested = { threadId: input.threadId, ...(assistant ? { sender: "assistant" } : {}) };
+  if (!(await auditForAccount(deps.db, { userId: input.userId, accountId, action: "ai.suggest_requested", detail: requested }))) {
     // Gone before the model call: none is made, so the row is finished at $0.
     await finishSuggestCall(deps.db, { ...base, status: "error", errorCode: DISCONNECTED, usage: emptyUsage(deps.provider.id, SUGGEST_MODEL) });
     return { ok: false, code: "account_disconnected" };
@@ -189,7 +208,7 @@ export async function suggestReplies(deps: SuggestDeps, input: { userId: string;
   let out: SuggestOutcome;
   try {
     const messages = await threadForDraft(deps.db, input.userId, input.threadId);
-    out = await deps.provider.suggest({ messages }, AbortSignal.timeout(deps.timeoutMs ?? SUGGEST_TIMEOUT_MS));
+    out = await deps.provider.suggest({ messages, ...(assistant ? { voice: assistant.voice } : {}) }, AbortSignal.timeout(deps.timeoutMs ?? SUGGEST_TIMEOUT_MS));
   } catch {
     out = { status: "error", suggestions: null, errorCode: "unexpected", usage: emptyUsage(deps.provider.id, SUGGEST_MODEL) };
   }

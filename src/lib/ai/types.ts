@@ -22,11 +22,20 @@ export type ThreadTextMessage = {
 export type TriageInput = { message: ThreadTextMessage };
 export type TriageResult = { category: TriageCategory; needsReply: boolean; summary: string };
 
+/**
+ * Send-as-assistant (plan §4.6): the assistant's voice for a draft or a suggestion set. Built only
+ * on the server from the owner's stored settings (trusted, validated one-line values), and only
+ * when the owner chose to send as the assistant. Never the alias address, website or signature.
+ */
+export type AssistantVoice = { assistantName: string; title: string; company: string; ownerReference: string | null };
+
 export type DraftInput = {
   /** This thread only, oldest first, uncapped: the request builder caps headers and text (capThread in src/lib/ai/prompts.ts). */
   messages: ThreadTextMessage[];
   /** Optional owner text, trusted, sent as the owner's words in the user turn. */
   ownerInstruction: string | null;
+  /** Send-as-assistant: write in the assistant's voice. Omitted or null: the owner's voice (unchanged request). */
+  voice?: AssistantVoice | null;
 };
 
 export type ProviderStatus = "ok" | "refused" | "invalid" | "error";
@@ -45,7 +54,11 @@ export interface DraftProvider {
 }
 
 /** Suggested replies (QR2): this thread only, oldest first, uncapped (buildSuggestRequest caps it). No owner instruction (Q7). */
-export type SuggestInput = { messages: ThreadTextMessage[] };
+export type SuggestInput = {
+  messages: ThreadTextMessage[];
+  /** Send-as-assistant: suggest replies in the assistant's voice. Omitted or null: the owner's voice (unchanged request). */
+  voice?: AssistantVoice | null;
+};
 /** `suggestions` is set only when status is ok: the usable ones, possibly none (the caller's gate turns none into invalid). */
 export type SuggestOutcome = { status: ProviderStatus; suggestions: string[] | null; errorCode: string | null; usage: AiUsage };
 

@@ -4,4 +4,4 @@
 export const OWNER_CONTACT = "ekinniburgh@gmail.com";
 
 /** Date the privacy policy and terms last changed (YYYY-MM-DD). Update it whenever their text changes. */
-export const LAST_UPDATED = "2026-12-03";
+export const LAST_UPDATED = "2026-12-06";

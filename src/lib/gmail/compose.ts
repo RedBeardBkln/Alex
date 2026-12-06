@@ -1,12 +1,15 @@
 import { isValidAddress, MAX_RECIPIENTS } from "@/lib/approvals/addresses";
 import { sliceOnCodePoint, stripBidiControls, wellFormed } from "@/lib/approvals/text";
+import { displayNameOk } from "@/lib/assistant/identity";
 
 /**
  * RFC 2822/5322 text/plain message builder for replies (Phase 2b). Pure, so the exact bytes sent
  * can be tested.
  *
  * Header injection is prevented by construction:
- * - From/To/Cc are bare addr-specs that pass isValidAddress (no display names are sent)
+ * - From/To/Cc are bare addr-specs that pass isValidAddress; the only display name ever sent is the
+ *   assistant's in From (send-as-assistant), which must pass displayNameOk (letters, marks, spaces,
+ *   `.`, `'`, U+2019, `-`; at most 40 units) and is then quoted or RFC 2047 encoded
  * - the subject is checked for CR, LF and controls, then sent as printable ASCII or as RFC 2047
  *   encoded words
  * - Message-IDs (ours, In-Reply-To, References) must match MSG_ID_RE
@@ -84,6 +87,39 @@ export function rfc5322Date(d: Date): string {
 /** Printable ASCII only (no controls). */
 const PRINTABLE_ASCII_RE = /^[\x20-\x7E]*$/;
 
+/** RFC 2047 `=?UTF-8?B?…?=` words of at most 39 bytes each, cut on whole code points. */
+function encodedWords(text: string): string[] {
+  const words: string[] = [];
+  let chunk: string[] = [];
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, "utf8");
+    if (bytes + n > 39 && chunk.length > 0) {
+      words.push(`=?UTF-8?B?${Buffer.from(chunk.join(""), "utf8").toString("base64")}?=`);
+      chunk = [];
+      bytes = 0;
+    }
+    chunk.push(ch);
+    bytes += n;
+  }
+  if (chunk.length > 0 || words.length === 0) words.push(`=?UTF-8?B?${Buffer.from(chunk.join(""), "utf8").toString("base64")}?=`);
+  return words;
+}
+
+/**
+ * The From header. The owner: `From: address` (unchanged). The assistant (send-as-assistant):
+ * `From: "name" <address>` for a printable-ASCII name (it can't contain `"` or a backslash; both
+ * are escaped anyway), otherwise RFC 2047 encoded words folded like the subject, then `<address>`.
+ * Throws ComposeError for an address or name that fails validation.
+ */
+export function fromHeader(address: string, name?: string | null): string {
+  if (!isValidAddress(address)) throw new ComposeError("from");
+  if (name === undefined || name === null) return `From: ${address}`;
+  if (!displayNameOk(name)) throw new ComposeError("from_name");
+  if (PRINTABLE_ASCII_RE.test(name)) return `From: "${name.replace(/["\\]/g, (c) => `\\${c}`)}" <${address}>`;
+  return `From: ${encodedWords(name).join("\r\n ")} <${address}>`;
+}
+
 /**
  * The Subject header line(s). Printable ASCII is sent as is; anything else becomes RFC 2047
  * `=?UTF-8?B?…?=` words of at most 39 bytes each (whole code points), folded so every line
@@ -131,6 +167,8 @@ function foldTokens(name: string, tokens: string[], separator: "," | ""): string
 
 export type OutgoingMessage = {
   from: string;
+  /** Send-as-assistant: the display name for From. Omitted or null for the owner (a bare address, as before). */
+  fromName?: string | null;
   to: string[];
   cc: string[];
   subject: string;
@@ -183,7 +221,7 @@ function base64Lines(text: string): string {
  * Content-Transfer-Encoding. Throws ComposeError if any part is invalid.
  */
 export function buildMessage(m: OutgoingMessage): string {
-  if (!isValidAddress(m.from)) throw new ComposeError("from");
+  const from = fromHeader(m.from, m.fromName);
   if (m.to.length === 0) throw new ComposeError("no_recipients");
   if (m.to.length + m.cc.length > MAX_RECIPIENTS) throw new ComposeError("too_many_recipients");
   for (const a of [...m.to, ...m.cc]) if (!isValidAddress(a)) throw new ComposeError("recipient");
@@ -192,7 +230,7 @@ export function buildMessage(m: OutgoingMessage): string {
   for (const r of m.references) if (!MSG_ID_RE.test(r)) throw new ComposeError("references");
   if (m.bodyText.length > MAX_BODY_CHARS * 2) throw new ComposeError("body_length");
 
-  const headers: string[] = [`From: ${m.from}`, foldTokens("To", m.to, ",")];
+  const headers: string[] = [from, foldTokens("To", m.to, ",")];
   if (m.cc.length > 0) headers.push(foldTokens("Cc", m.cc, ","));
   headers.push(subjectHeader(m.subject), `Date: ${rfc5322Date(m.date)}`, `Message-ID: ${m.messageId}`);
   if (m.inReplyTo !== null) headers.push(`In-Reply-To: ${m.inReplyTo}`);

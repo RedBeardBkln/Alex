@@ -35,11 +35,11 @@ export function productionTriage(): { provider: TriageProvider } | undefined {
   return provider ? { provider } : undefined;
 }
 
-export function draftReplyNow(input: { userId: string; threadId: string; mode: "reply" | "all"; instruction: string | null }): Promise<DraftResult> {
+export function draftReplyNow(input: { userId: string; threadId: string; mode: "reply" | "all"; instruction: string | null; sendAs?: "me" | "assistant" }): Promise<DraftResult> {
   return draftReply({ db: db(), provider: draftProvider() }, input);
 }
 
-export function suggestRepliesNow(input: { userId: string; threadId: string }): Promise<SuggestResult> {
+export function suggestRepliesNow(input: { userId: string; threadId: string; sendAs?: "me" | "assistant" }): Promise<SuggestResult> {
   return suggestReplies({ db: db(), provider: suggestProvider() }, input);
 }
 

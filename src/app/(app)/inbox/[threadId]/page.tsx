@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { replyContext, replyFormDefaults } from "@/lib/approvals/service";
 import { getThreadView, latestThreadTriage, type ThreadView } from "@/lib/gmail/store";
 import { currentSignature } from "@/lib/signatures/store";
+import { assistantFor } from "@/lib/assistant/store";
 import { listTemplates } from "@/lib/quick-replies/templates";
 import { latestSuggestions } from "@/lib/quick-replies/suggestions";
 import { quickReplyParentId } from "@/lib/quick-replies/view";
@@ -60,7 +61,7 @@ export default async function ThreadPage({
   const taskErrorText = taskMode && typeof taskError === "string" ? taskErrorMessage(taskError, zone) : null;
   // QR1: quick replies answer the newest visible message, the one replyContext picks by default.
   const qrParentId = quickReplyParentId(visible);
-  const [triage, draftCap, signature, templates, suggestionSet, suggestCap] = await Promise.all([
+  const [triage, draftCap, signature, templates, suggestionSet, suggestCap, available] = await Promise.all([
     latestThreadTriage(db(), user.id, threadId),
     configured ? capState(db(), user.id, "draft", new Date()) : Promise.resolve({ capped: false as const }),
     // Phase email-signatures: the reply form's preview of the account's stored signature.
@@ -69,7 +70,10 @@ export default async function ThreadPage({
     // QR2: the thread's stored suggested replies (shown only while they answer qrParentId) and the cap.
     qrParentId ? latestSuggestions(db(), user.id, threadId) : Promise.resolve(null),
     qrParentId && configured ? capState(db(), user.id, "suggest", new Date()) : Promise.resolve({ capped: false as const }),
+    // Send-as-assistant: the "Send as" choice is offered only when the account's assistant is available.
+    assistantFor(db(), user.id, view.account.id),
   ]);
+  const assistant = available ? { name: available.displayName, address: available.aliasAddress, signatureText: available.signature } : null;
 
   return (
     <div className="space-y-4">
@@ -102,7 +106,16 @@ export default async function ThreadPage({
         ))}
       </ol>
 
-      <AiPanel threadId={view.thread.id} configured={configured} draftCapped={draftCap.capped} triage={triage} aiError={aiError} aiTriage={aiTriage} />
+      <AiPanel
+        threadId={view.thread.id}
+        configured={configured}
+        draftCapped={draftCap.capped}
+        triage={triage}
+        aiError={aiError}
+        aiTriage={aiTriage}
+        ownerAddress={view.account.email}
+        assistant={assistant}
+      />
 
       <div id="reply">
         {ctx && replyMode ? (
@@ -113,6 +126,7 @@ export default async function ThreadPage({
             mode={replyMode}
             defaults={replyFormDefaults(ctx, replyMode)}
             signature={{ state: signature?.state ?? null, text: signature?.text ?? null }}
+            assistant={assistant}
             error={error}
           />
         ) : (
@@ -163,6 +177,8 @@ export default async function ThreadPage({
           configured={configured}
           capped={suggestCap.capped}
           error={srError}
+          ownerAddress={view.account.email}
+          assistant={assistant}
         />
       )}
     </div>

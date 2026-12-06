@@ -1,8 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import type { Executor } from "@/db";
-import { approvalItems, connectedAccounts, mailMessages, mailThreads, type ApprovalItem, type ConnectedAccount } from "@/db/schema";
+import { approvalItems, assistantIdentities, connectedAccounts, mailMessages, mailThreads, type ApprovalItem, type ConnectedAccount } from "@/db/schema";
 import { utcDayStart } from "@/lib/ai-ledger/config";
+import { aliasAddresses, assistantFor, matchesSender } from "@/lib/assistant/store";
 import { audit } from "@/lib/audit";
 import { lockAccountForWrite } from "@/lib/db-locks";
 import { MAX_BODY_CHARS, isValidSubject, replySubject, replyThreading } from "@/lib/gmail/compose";
@@ -11,7 +12,7 @@ import { getSuggestionSet } from "@/lib/quick-replies/suggestions";
 import { getTemplate } from "@/lib/quick-replies/templates";
 import { currentSignature, signatureSnapshot, type SignatureSnapshot } from "@/lib/signatures/store";
 import { extractAddresses, MAX_RECIPIENTS, parseRecipientInput, replyDefaults, replyToDiffers, type ParentHeaders } from "./addresses";
-import { contentHash, emailSendPayload, isNewMessage, quoteText, type EmailSendPayload } from "./payload";
+import { contentHash, emailSendPayload, isNewMessage, quoteText, type AssistantSender, type EmailSendPayload } from "./payload";
 import { capAllows, capRemaining, confirmationMatches, idnDisplay, newRecipientLimit } from "./recipients";
 import { recordRecheckFailure } from "./recheck";
 import { firstTimeRecipients, newRecipientsUsedToday, recordRecipientCharge, replyParentOf } from "./seen";
@@ -45,6 +46,13 @@ export type ApprovalOrigin = NonNullable<ApprovalItem["origin"]>;
 /** Statuses an owner can still edit, approve or cancel. */
 const OPEN: ApprovalItem["status"][] = ["pending", "failed"];
 
+/**
+ * Send-as-assistant (plan §4.3): who an email is sent as. Owner forms post only this choice; the
+ * assistant's address, name and signature are always read here from the stored identity. Missing
+ * means "me".
+ */
+export type SendAs = "me" | "assistant";
+
 export type ReplyInput = {
   userId: string;
   threadId: string;
@@ -54,6 +62,8 @@ export type ReplyInput = {
   subject: string;
   bodyText: string;
   includeQuote: boolean;
+  /** Send-as-assistant: omitted means "me". */
+  sendAs?: SendAs;
 };
 
 export type InputError =
@@ -69,7 +79,9 @@ export type InputError =
   | "empty_subject"
   | "empty_body"
   | "account_inactive"
-  | "idn_not_punycode";
+  | "idn_not_punycode"
+  // Send-as-assistant: the assistant was chosen, but the account's assistant isn't turned on and verified.
+  | "assistant_unavailable";
 
 /** A refused save. `invalid` lists up to 10 of the owner's own invalid tokens (compose only; never stored or audited). */
 export type InputFailure = { ok: false; error: InputError; invalid?: string[] };
@@ -122,6 +134,8 @@ export type ReplyContext = {
   thread: typeof mailThreads.$inferSelect;
   account: ConnectedAccount;
   parent: ParentMessage;
+  /** Send-as-assistant (plan §4.7): the account's configured assistant alias (on or off), an own address for reply defaults. */
+  aliasAddress?: string | null;
 };
 
 /**
@@ -131,9 +145,10 @@ export type ReplyContext = {
  */
 export async function replyContext(ex: Executor, userId: string, threadId: string, parentMessageId?: string): Promise<ReplyContext | null> {
   const [head] = await ex
-    .select({ thread: mailThreads, account: connectedAccounts })
+    .select({ thread: mailThreads, account: connectedAccounts, aliasAddress: assistantIdentities.aliasAddress })
     .from(mailThreads)
     .innerJoin(connectedAccounts, eq(connectedAccounts.id, mailThreads.accountId))
+    .leftJoin(assistantIdentities, and(eq(assistantIdentities.accountId, connectedAccounts.id), eq(assistantIdentities.userId, userId)))
     .where(and(eq(mailThreads.id, threadId), eq(mailThreads.userId, userId), eq(connectedAccounts.userId, userId)))
     .limit(1);
   if (!head) return null;
@@ -145,7 +160,7 @@ export async function replyContext(ex: Executor, userId: string, threadId: strin
   const visible = messages.filter((m) => !m.labelIds.includes("TRASH") && !m.labelIds.includes("SPAM"));
   const parent = parentMessageId ? messages.find((m) => m.id === parentMessageId) : visible[0];
   if (!parent) return null;
-  return { thread: head.thread, account: head.account, parent };
+  return { thread: head.thread, account: head.account, parent, aliasAddress: head.aliasAddress ?? null };
 }
 
 /** The quote for a reply to `parent`, or null if the parent has no text. */
@@ -154,9 +169,12 @@ function parentQuote(parent: Pick<ParentMessage, "fromHeader" | "dateHeader" | "
   return q === "" ? null : q;
 }
 
-/** Form defaults for a reply (owner Q1, Q7). Computed in code from the stored headers. */
+/**
+ * Form defaults for a reply (owner Q1, Q7). Computed in code from the stored headers. The account's
+ * address and its assistant alias (send-as-assistant plan §4.7) are both own addresses, removed.
+ */
 export function replyFormDefaults(ctx: ReplyContext, mode: "reply" | "all") {
-  const d = replyDefaults(ctx.parent, ctx.account.email, mode);
+  const d = replyDefaults(ctx.parent, ctx.aliasAddress ? [ctx.account.email, ctx.aliasAddress] : [ctx.account.email], mode);
   const quote = quoteText({ fromHeader: ctx.parent.fromHeader, dateHeader: ctx.parent.dateHeader, text: ctx.parent.bodyText ?? ctx.parent.renderedText });
   return { ...d, subject: replySubject(ctx.parent.subject ?? ctx.thread.subject), hasQuote: quote !== "" };
 }
@@ -182,6 +200,8 @@ export function buildEmailPayload(
      * caller passes it; omitted (unit tests only) leaves the key out, as on a pre-signature item.
      */
     signature?: SignatureSnapshot;
+    /** Send-as-assistant: the assistant sender snapshot, read on the server by the caller (senderSnapshot). Omitted for the owner. */
+    sender?: AssistantSender;
   },
 ): { ok: true; payload: EmailSendPayload } | InputFailure {
   const to = parseRecipientInput(fields.to);
@@ -213,11 +233,33 @@ export function buildEmailPayload(
     threading: base.threading,
     replyToNotice: base.parent ? replyToDiffers(base.parent, to.addresses) : base.previousNotice,
     ...(base.signature !== undefined ? { signature: base.signature } : {}),
+    ...(base.sender ? { sender: base.sender } : {}),
   };
   const parsed = emailSendPayload.safeParse(payload);
   if (!parsed.success) return { ok: false, error: "invalid_recipients" };
   return { ok: true, payload: parsed.data };
 }
+
+/**
+ * Send-as-assistant (plan §4.3): the sender and signature snapshot for a save, read on the server.
+ * "me" (or omitted): no sender key and the account's current Gmail signature, exactly as before.
+ * "assistant": the stored identity's alias and name, and the assistant's signature, only while the
+ * assistant is available (assistantFor); otherwise refused, never a silent fallback to "me".
+ */
+async function senderSnapshot(
+  ex: Executor,
+  userId: string,
+  accountId: string,
+  sendAs: SendAs | undefined,
+): Promise<{ ok: true; sender?: AssistantSender; signature: SignatureSnapshot } | { ok: false; error: "assistant_unavailable" }> {
+  if (sendAs !== "assistant") return { ok: true, signature: signatureSnapshot(await currentSignature(ex, userId, accountId)) };
+  const assistant = await assistantFor(ex, userId, accountId);
+  if (!assistant) return { ok: false, error: "assistant_unavailable" };
+  return { ok: true, sender: { as: "assistant", address: assistant.aliasAddress, name: assistant.displayName }, signature: { text: assistant.signature } };
+}
+
+/** Audit detail key for assistant items only, so owner items keep exactly the detail they had. */
+const senderDetail = (payload: EmailSendPayload) => (payload.sender ? { sender: "assistant" } : {});
 
 // ---- Propose and edit ----------------------------------------------------------------------------
 
@@ -237,13 +279,16 @@ export async function proposeReply(
   if (!ctx) return { ok: false, error: "not_found" };
   if (ctx.account.provider !== "google") return { ok: false, error: "account_not_google" };
   // Phase email-signatures: always the account's current stored signature (no opt-out, owner Q2b).
-  const signature = signatureSnapshot(await currentSignature(ex, input.userId, ctx.account.id));
+  // Send-as-assistant: the assistant's sender and signature instead, when chosen and available.
+  const who = await senderSnapshot(ex, input.userId, ctx.account.id, input.sendAs);
+  if (!who.ok) return who;
   const built = buildEmailPayload(input, {
     quote: () => parentQuote(ctx.parent),
     threading: replyThreading(ctx.thread.gmailThreadId, ctx.parent),
     parent: ctx.parent,
     previousNotice: false,
-    signature,
+    signature: who.signature,
+    sender: who.sender,
   });
   if (!built.ok) return built;
   const payload = built.payload;
@@ -287,6 +332,7 @@ export async function proposeReply(
           signature: !!payload.signature,
           // QR1: only when set, so typed replies keep exactly the detail they had.
           ...(origin ? { origin } : {}),
+          ...senderDetail(payload),
         },
       },
       tx,
@@ -320,6 +366,8 @@ export type NewMessageInput = {
   cc: string;
   subject: string;
   bodyText: string;
+  /** Send-as-assistant: omitted means "me". */
+  sendAs?: SendAs;
 };
 
 /**
@@ -338,10 +386,11 @@ export async function proposeNewMessage(ex: Executor, input: NewMessageInput): P
   if (!account) return { ok: false, error: "not_found" };
   if (account.provider !== "google") return { ok: false, error: "account_not_google" };
   if (account.status !== "active") return { ok: false, error: "account_inactive" };
-  const signature = signatureSnapshot(await currentSignature(ex, input.userId, account.id));
+  const who = await senderSnapshot(ex, input.userId, account.id, input.sendAs);
+  if (!who.ok) return who;
   const built = buildEmailPayload(
     { to: input.to, cc: input.cc, subject: input.subject, bodyText: input.bodyText, includeQuote: false },
-    { quote: () => null, threading: null, parent: null, previousNotice: false, newMessage: true, signature },
+    { quote: () => null, threading: null, parent: null, previousNotice: false, newMessage: true, signature: who.signature, sender: who.sender },
   );
   if (!built.ok) return built;
   const payload = built.payload;
@@ -371,7 +420,15 @@ export async function proposeNewMessage(ex: Executor, input: NewMessageInput): P
         userId: input.userId,
         accountId: account.id,
         action: "approval.proposed",
-        detail: { itemId: row!.id, kind: EMAIL_SEND, source: "owner", recipients: payload.to.length + payload.cc.length, variant: "new", signature: !!payload.signature },
+        detail: {
+          itemId: row!.id,
+          kind: EMAIL_SEND,
+          source: "owner",
+          recipients: payload.to.length + payload.cc.length,
+          variant: "new",
+          signature: !!payload.signature,
+          ...senderDetail(payload),
+        },
       },
       tx,
     );
@@ -442,7 +499,7 @@ export const AI_BODY_CAP = 20_000;
 
 export async function proposeAiReply(
   ex: Executor,
-  input: { userId: string; threadId: string; parentMessageId?: string; mode: "reply" | "all"; body: string },
+  input: { userId: string; threadId: string; parentMessageId?: string; mode: "reply" | "all"; body: string; sendAs?: SendAs },
   origin: "ai_draft" | "ai_suggestion" = "ai_draft",
 ): Promise<{ ok: true; itemId: string } | { ok: false; error: InputError }> {
   // The gate checks the model's body itself (review round 1, D3): controls other than newline and
@@ -463,6 +520,8 @@ export async function proposeAiReply(
       subject: d.subject,
       bodyText: body,
       includeQuote: true,
+      // Send-as-assistant: the owner's choice, passed in code (never from model output).
+      sendAs: input.sendAs,
     },
     "ai",
     origin,
@@ -522,7 +581,8 @@ export async function proposeSuggestedReply(
   const ctx = await replyContext(ex, input.userId, input.threadId);
   if (!ctx) return { ok: false, error: "not_found" };
   if (ctx.parent.id !== set.parentMessageId) return { ok: false, error: "suggestion_stale" };
-  return proposeAiReply(ex, { userId: input.userId, threadId: input.threadId, parentMessageId: ctx.parent.id, mode: "reply", body: text }, "ai_suggestion");
+  // Send-as-assistant: the sender is the one stored with the set (chosen by the owner on "Suggest replies").
+  return proposeAiReply(ex, { userId: input.userId, threadId: input.threadId, parentMessageId: ctx.parent.id, mode: "reply", body: text, sendAs: set.sender }, "ai_suggestion");
 }
 
 /** True if the thread exists and is the user's (and its account is still connected). One row. */
@@ -545,6 +605,8 @@ export type EditInput = {
   subject: string;
   bodyText: string;
   includeQuote: boolean;
+  /** Send-as-assistant: omitted means "me". An edit re-snapshots the chosen sender's current identity and signature. */
+  sendAs?: SendAs;
 };
 
 /**
@@ -565,7 +627,15 @@ export async function editItem(ex: Executor, input: EditInput): Promise<{ ok: tr
       : null;
   // Phase email-signatures (owner Q5): an edit always takes a fresh snapshot of the account's current
   // signature, so editing an item saved before signatures existed adds it.
-  const signature = item.accountId ? signatureSnapshot(await currentSignature(ex, input.userId, item.accountId)) : null;
+  // Send-as-assistant: the chosen sender's current snapshot (switching between me and the assistant is allowed).
+  const who = item.accountId
+    ? await senderSnapshot(ex, input.userId, item.accountId, input.sendAs)
+    : input.sendAs === "assistant"
+      ? ({ ok: false, error: "assistant_unavailable" } as const)
+      : ({ ok: true, signature: null } as const);
+  if (!who.ok) return who;
+  const signature = who.signature;
+  const sender = "sender" in who ? who.sender : undefined;
   const built = buildEmailPayload(
     newMessage ? { ...input, includeQuote: false } : input,
     {
@@ -575,6 +645,7 @@ export async function editItem(ex: Executor, input: EditInput): Promise<{ ok: tr
       previousNotice: current.replyToNotice,
       newMessage,
       signature,
+      sender,
     },
   );
   if (!built.ok) return { ok: false, error: built.error };
@@ -608,7 +679,15 @@ export async function editItem(ex: Executor, input: EditInput): Promise<{ ok: tr
       )
       .returning({ revision: approvalItems.revision });
     if (!row) return { ok: false as const, error: "stale" as const };
-    await audit({ userId: input.userId, accountId: item.accountId, action: "approval.edited", detail: { itemId: input.itemId, revision: row.revision, signature: !!built.payload.signature } }, tx);
+    await audit(
+      {
+        userId: input.userId,
+        accountId: item.accountId,
+        action: "approval.edited",
+        detail: { itemId: input.itemId, revision: row.revision, signature: !!built.payload.signature, ...senderDetail(built.payload) },
+      },
+      tx,
+    );
     return { ok: true as const, revision: row.revision };
   });
 }
@@ -632,7 +711,9 @@ export type ApproveResult =
         /** Phase 2d, owner Q2: the ticked recipients aren't exactly the new message's to ∪ cc. */
         | "recipients_unconfirmed"
         /** Phase 2d, owner Q3: approving would pass today's first-time-recipient limit. */
-        | "new_recipient_limit";
+        | "new_recipient_limit"
+        /** Send-as-assistant: the account's assistant is off, unverified, missing, or on another alias than the item's. */
+        | "assistant_unavailable";
     };
 
 /** Most confirmRecipient values the approve action accepts, and the longest one. */
@@ -715,6 +796,11 @@ export async function approveItem(
     // was cascaded with it: stale, as the UPDATE below would find, but without first writing a
     // new_recipient_limit audit row whose account FK would fail.
     if (item.accountId && !(await lockAccountForWrite(tx, item.accountId))) return { kind: "stale" as const, status: item.status };
+    // Send-as-assistant (plan §4.5): the same availability and address check as the executor, after
+    // the lock (no Google call here; the executor checks Gmail right before sending).
+    if (payload.sender && !(item.accountId && matchesSender(await assistantFor(tx, input.userId, item.accountId), payload.sender.address))) {
+      return { kind: "blocked" as const, reason: "assistant_unavailable" as const };
+    }
     // SF2 (owner Q1 option c): approval is bound to the newer-message set the page showed, recomputed
     // here after the lock. A message whose post-commit re-check failed (or never ran) is in this set
     // once it is committed, so it can't be approved past unseen.
@@ -1096,6 +1182,8 @@ export type ItemView = {
   currentSignatureText: string | null;
   /** Phase email-signatures: the account currently has a `set` signature. */
   accountHasSignature: boolean;
+  /** Send-as-assistant: the account's assistant right now, if available (else null): for the warnings and the Edit form. */
+  assistant: { address: string; name: string; signatureText: string } | null;
 };
 
 /**
@@ -1266,7 +1354,11 @@ export async function getItemView(
         .limit(1))[0] ?? null)
     : null;
   const ctx = item.threadId ? await threadContext(ex, userId, item.threadId) : { addresses: [], haystack: "", truncated: false };
-  const ownAccounts = (await ex.select({ email: connectedAccounts.email }).from(connectedAccounts).where(eq(connectedAccounts.userId, userId))).map((a) => a.email);
+  // Send-as-assistant (plan §4.7): the user's configured alias addresses count as own addresses too.
+  const ownAccounts = [
+    ...(await ex.select({ email: connectedAccounts.email }).from(connectedAccounts).where(eq(connectedAccounts.userId, userId))).map((a) => a.email),
+    ...(await aliasAddresses(ex, userId)),
+  ];
   const newer = await newerMessageIds(ex, item);
 
   // Phase 2d: first-time markers, IDN display, the cap, and the sent new message's thread.
@@ -1289,6 +1381,7 @@ export async function getItemView(
           .limit(1))[0] ?? null)
       : null;
   const currentSig = account ? signatureSnapshot(await currentSignature(ex, userId, account.id)) : null;
+  const assistant = account ? await assistantFor(ex, userId, account.id) : null;
   return {
     item,
     payload,
@@ -1309,5 +1402,6 @@ export async function getItemView(
     sentThread,
     currentSignatureText: currentSig?.text ?? null,
     accountHasSignature: currentSig !== null,
+    assistant: assistant ? { address: assistant.aliasAddress, name: assistant.displayName, signatureText: assistant.signature } : null,
   };
 }

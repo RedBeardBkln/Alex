@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { proposeReplyFormAction, type ReplyFormState } from "../../queue/actions";
-import { ReplySignaturePreview, type SignaturePreviewData } from "../../signature-ui";
+import { ASSISTANT_SIGNATURE_NOTE, ASSISTANT_UNAVAILABLE_TEXT, SendAsRadio, type AssistantChoice, type SendAsValue } from "../../send-as-ui";
+import { ReplySignaturePreview, SignatureText, type SignaturePreviewData } from "../../signature-ui";
 
 /**
  * The reply form's fields (Phase 2b). If the server refuses the save, the error is shown and the
@@ -20,6 +21,7 @@ export const REPLY_ERRORS: Record<string, string> = {
   invalid_body: "The message contains a control character (such as NUL) that can't be sent.",
   not_found: "This thread or message is no longer available.",
   account_not_google: "This account can't send email.",
+  assistant_unavailable: ASSISTANT_UNAVAILABLE_TEXT,
 };
 
 export type ReplyFormFieldsProps = {
@@ -30,9 +32,43 @@ export type ReplyFormFieldsProps = {
   defaults: { to: string[]; cc: string[]; subject: string; unreadable: number; hasQuote: boolean };
   /** Phase email-signatures: a preview only. The server adds the stored signature itself; the form sends no signature field. Omitted means not read yet. */
   signature?: SignaturePreviewData;
+  /** Send-as-assistant: the account's available assistant (the "Send as" choice is shown only then). */
+  assistant?: AssistantChoice | null;
 };
 
-export function ReplyFormFields({ threadId, parentMessageId, account, defaults, signature }: ReplyFormFieldsProps) {
+/**
+ * Send-as-assistant: the "Send as" choice and the signature preview that follows it. Rendered inside
+ * the keyed form, so a refused save remounts it with the returned choice.
+ */
+function SenderAndSignature({
+  ownerAddress,
+  assistant,
+  initial,
+  signature,
+}: {
+  ownerAddress: string;
+  assistant: AssistantChoice | null;
+  initial: SendAsValue;
+  signature: SignaturePreviewData;
+}) {
+  const [sender, setSender] = useState<SendAsValue>(assistant ? initial : "me");
+  if (!assistant) return <ReplySignaturePreview signature={signature} />;
+  return (
+    <>
+      <SendAsRadio ownerAddress={ownerAddress} assistant={assistant} value={sender} onChange={setSender} />
+      {sender === "assistant" ? (
+        <div>
+          <p className="text-[var(--muted)]">{ASSISTANT_SIGNATURE_NOTE}</p>
+          <SignatureText text={assistant.signatureText} />
+        </div>
+      ) : (
+        <ReplySignaturePreview signature={signature} />
+      )}
+    </>
+  );
+}
+
+export function ReplyFormFields({ threadId, parentMessageId, account, defaults, signature, assistant }: ReplyFormFieldsProps) {
   const [state, action, pending] = useActionState<ReplyFormState, FormData>(proposeReplyFormAction, null);
   const v = state?.values ?? { to: defaults.to.join("\n"), cc: defaults.cc.join("\n"), subject: defaults.subject, bodyText: "", includeQuote: true };
   const label = account.label === "business" ? "Business" : "Personal";
@@ -72,7 +108,7 @@ export function ReplyFormFields({ threadId, parentMessageId, account, defaults, 
         <span className="text-[var(--muted)]">Message (plain text)</span>
         <textarea name="bodyText" rows={10} maxLength={100_000} defaultValue={v.bodyText} className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2" />
       </label>
-      <ReplySignaturePreview signature={signature ?? { state: null, text: null }} />
+      <SenderAndSignature ownerAddress={account.email} assistant={assistant ?? null} initial={state?.values.sendAs ?? "me"} signature={signature ?? { state: null, text: null }} />
       {defaults.hasQuote && (
         <label className="flex items-center gap-2">
           <input type="checkbox" name="includeQuote" defaultChecked={v.includeQuote} />

@@ -42,7 +42,7 @@ export function ReplySignaturePreview({ signature }: { signature: SignaturePrevi
 
 /** Compose (owner Q4b). Fixed text. */
 export const COMPOSE_SIGNATURE_NOTE =
-  "Your Gmail signature for the account you choose is added below your message. You'll see it on the approval page before anything is sent.";
+  "The signature for the sender you choose is added below your message: your Gmail signature, or your assistant's signature from Settings. You'll see it on the approval page before anything is sent.";
 
 /** The approval page's Edit form. Fixed text. */
-export const EDIT_SIGNATURE_NOTE = "Saving adds this account's current Gmail signature.";
+export const EDIT_SIGNATURE_NOTE = "Saving adds the current signature for the sender you choose.";
