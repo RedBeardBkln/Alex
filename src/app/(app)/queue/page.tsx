@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db";
-import { itemLabels } from "@/lib/approvals/item-labels";
+import { ASSISTANT_BADGE, itemLabels, sentAsAssistant } from "@/lib/approvals/item-labels";
 import { isNewMessage } from "@/lib/approvals/payload";
 import { listItems, QUEUE_TABS, type QueueTab } from "@/lib/approvals/service";
 import { requireUser } from "@/lib/session";
@@ -56,6 +56,7 @@ export default async function QueuePage({ searchParams }: { searchParams: Promis
                     <span>{isNewMessage(r.payload) ? "New email" : "Email reply"}</span>
                     {labels.badge && <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-xs text-[var(--text)]">{labels.badge}</span>}
                     {labels.quickReply && <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">Quick reply</span>}
+                    {sentAsAssistant(r.payload) && <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">{ASSISTANT_BADGE}</span>}
                     {r.accountLabel && (
                       <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">{r.accountLabel === "business" ? "Business" : "Personal"}</span>
                     )}

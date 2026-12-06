@@ -9,8 +9,9 @@ import { googleRequest, type FetchLike, type TokenProvider } from "@/lib/google-
  *
  * Read-only apart from `watch` and `stop`, which only change push-notification configuration.
  * There is deliberately no send, modify, trash, delete, draft or label call here. The one settings
- * call is a GET of the account's own send-as entry, for its signature (phase email-signatures);
- * nothing here writes Gmail settings.
+ * call is a GET of one send-as entry: the account's own address, for its signature (phase
+ * email-signatures), or the assistant's alias, to check it (send-as-assistant); nothing here writes
+ * Gmail settings.
  */
 
 export const GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -43,6 +44,13 @@ export class GmailShapeError extends Error {
     this.name = "GmailShapeError";
   }
 }
+
+/**
+ * settings.sendAs.get answered 2xx for an entry whose `sendAsEmail` isn't the address asked for.
+ * A GmailShapeError (so the signature read treats it exactly as before); the assistant's alias
+ * check (send-as-assistant) tells it apart as a definite "mismatch".
+ */
+export class SendAsMismatchError extends GmailShapeError {}
 
 const errorBody = z.object({
   error: z
@@ -127,13 +135,31 @@ const fullSchema = z.object({
   payload: partSchema.optional(),
 });
 
-// users.settings.sendAs resource: only the two fields Alex reads (other keys are stripped).
-const sendAsSchema = z.object({ sendAsEmail: z.string(), signature: z.string().optional() });
+// users.settings.sendAs resource (discovery document, SendAs): the fields Alex reads; other keys are
+// stripped. The send-as-assistant fields are read leniently (z.unknown, then narrowed in getSendAs),
+// so the signature read can't start failing on them; Google usually omits a false boolean.
+const sendAsSchema = z.object({
+  sendAsEmail: z.string(),
+  signature: z.string().optional(),
+  isPrimary: z.unknown().optional(),
+  verificationStatus: z.unknown().optional(),
+  treatAsAlias: z.unknown().optional(),
+  replyToAddress: z.unknown().optional(),
+});
 
 const asciiLower = (s: string) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 
-/** users.settings.sendAs.get result: the entry's HTML signature (null when missing or empty), or a 404. */
-export type SendAsResult = { kind: "found"; signature: string | null } | { kind: "not_found" };
+/**
+ * users.settings.sendAs.get result: the entry's HTML signature (null when missing or empty), or a 404.
+ * With `{ details: true }` (send-as-assistant's alias check only), it also returns, each only when
+ * Gmail returned it: `isPrimary` (true only when
+ * Gmail says true), `verificationStatus` (Gmail's string, e.g. "accepted" or "pending"),
+ * `treatAsAlias` (true only when Gmail says true) and `hasReplyTo` (a non-empty replyToAddress
+ * is set; the address itself is never kept).
+ */
+export type SendAsResult =
+  | { kind: "found"; signature: string | null; isPrimary?: boolean; verificationStatus?: string; treatAsAlias?: boolean; hasReplyTo?: boolean }
+  | { kind: "not_found" };
 
 export type HistoryRecord = z.infer<typeof historySchema>;
 export type HistoryList = z.infer<typeof historyListSchema>;
@@ -155,8 +181,11 @@ export interface GmailClient {
   getMessageFull(id: string): Promise<FullMessage>;
   /** Only for text/plain or text/html body parts delivered by attachmentId; see `isBodyPart` in mime.ts. */
   getBodyPartData(messageId: string, attachmentId: string): Promise<MessagePartBody>;
-  /** GET settings/sendAs/{address}: the signature of the account's own address (phase email-signatures). */
-  getSendAs(sendAsEmail: string): Promise<SendAsResult>;
+  /**
+   * GET settings/sendAs/{address}: the account's own address (signature) or, with `details`, the
+   * assistant's alias (send-as-assistant check). The request is the same either way.
+   */
+  getSendAs(sendAsEmail: string, opts?: { details?: boolean }): Promise<SendAsResult>;
 }
 
 export function createGmailClient(getToken: TokenProvider, fetchImpl: FetchLike = fetch): GmailClient {
@@ -222,7 +251,7 @@ export function createGmailClient(getToken: TokenProvider, fetchImpl: FetchLike 
         bodySchema,
       ),
 
-    getSendAs: async (sendAsEmail) => {
+    getSendAs: async (sendAsEmail, opts) => {
       // Only a valid bare address is ever put in the path (and it is percent-encoded), so it can't
       // change the request path.
       if (!isValidAddress(sendAsEmail)) throw new GmailShapeError("settings.sendAs.get");
@@ -235,8 +264,14 @@ export function createGmailClient(getToken: TokenProvider, fetchImpl: FetchLike 
         throw err;
       }
       // ASCII-only case folding: toLowerCase() would also fold non-ASCII lookalikes (U+212A KELVIN SIGN to "k").
-      if (asciiLower(entry.sendAsEmail) !== asciiLower(sendAsEmail)) throw new GmailShapeError("settings.sendAs.get");
-      return { kind: "found", signature: entry.signature ? entry.signature : null };
+      if (asciiLower(entry.sendAsEmail) !== asciiLower(sendAsEmail)) throw new SendAsMismatchError("settings.sendAs.get");
+      const found: SendAsResult = { kind: "found", signature: entry.signature ? entry.signature : null };
+      if (!opts?.details) return found;
+      if (entry.isPrimary !== undefined) found.isPrimary = entry.isPrimary === true;
+      if (typeof entry.verificationStatus === "string") found.verificationStatus = entry.verificationStatus;
+      if (entry.treatAsAlias !== undefined) found.treatAsAlias = entry.treatAsAlias === true;
+      if (entry.replyToAddress !== undefined) found.hasReplyTo = typeof entry.replyToAddress === "string" && entry.replyToAddress !== "";
+      return found;
     },
   };
 }

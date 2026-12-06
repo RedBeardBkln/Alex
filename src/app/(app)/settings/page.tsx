@@ -1,4 +1,7 @@
 import { db } from "@/db";
+import { listAccounts } from "@/lib/accounts";
+import { AssistantSection, ASSISTANT_ERRORS, ASSISTANT_NOTICES, assistantWarning } from "./assistant-section";
+import { identitiesByAccount } from "@/lib/assistant/store";
 import { listTemplates, TEMPLATE_BODY_MAX, TEMPLATE_LIMIT, TEMPLATE_TITLE_MAX, type TemplateRow } from "@/lib/quick-replies/templates";
 import { requireUser } from "@/lib/session";
 import { effectiveZone, supportedZones } from "@/lib/tasks/time";
@@ -15,6 +18,7 @@ const NOTICES: Record<string, string> = {
   template_unchanged: "Nothing changed.",
   template_deleted: "Quick reply deleted.",
   template_moved: "Quick reply moved.",
+  ...ASSISTANT_NOTICES,
 };
 const ERRORS: Record<string, string> = {
   zone_invalid: "Alex doesn't recognise that time zone. Pick one from the list, or type a name such as Europe/London. Nothing was saved.",
@@ -29,11 +33,12 @@ const ERRORS: Record<string, string> = {
   template_gone: "That quick reply no longer exists. Nothing was changed.",
   confirm_delete: "Tick “Yes, delete this quick reply” to delete it. Nothing was deleted.",
   form_invalid: "That request couldn't be read. Nothing was changed.",
+  ...ASSISTANT_ERRORS,
 };
 
 const pick = (table: Record<string, string>, key: unknown) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key]! : null);
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ notice?: string; error?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ notice?: string; error?: string; warn?: string }> }) {
   const user = await requireUser();
   const params = await searchParams;
   const { zone, set } = effectiveZone(user);
@@ -42,6 +47,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const notice = pick(NOTICES, params.notice);
   const error = pick(ERRORS, params.error);
   const templates = await listTemplates(db(), user.id);
+  // Send-as-assistant: one block per Google account; the identities are page-safe reads.
+  const accounts = (await listAccounts(db(), user.id)).filter((a) => a.provider === "google");
+  const identities = await identitiesByAccount(db(), user.id);
+  const warning = notice ? assistantWarning(params.warn) : null;
 
   return (
     <div className="space-y-6">
@@ -53,6 +62,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       {error && (
         <p role="alert" className="rounded-md bg-[var(--warn-bg)] px-3 py-2 text-sm">
           {error}
+        </p>
+      )}
+      {warning && (
+        <p role="alert" className="rounded-md bg-[var(--warn-bg)] px-3 py-2 text-sm">
+          {warning}
         </p>
       )}
       <section>
@@ -99,6 +113,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       </section>
 
       <QuickRepliesSection templates={templates} />
+
+      <AssistantSection accounts={accounts.map((a) => ({ id: a.id, email: a.email, label: a.label, active: a.status === "active" }))} identities={identities} />
     </div>
   );
 }

@@ -19,6 +19,7 @@ import {
   proposeNewMessage,
   proposeReply,
   rejectItem,
+  type ExecutionOutcome,
 } from "@/lib/approvals/service";
 import { env } from "@/lib/env";
 import { requireUser } from "@/lib/session";
@@ -34,6 +35,13 @@ const uuid = z.uuid();
 const revision = z.coerce.number().int().positive();
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const text = (max: number) => z.string().max(max).default("");
+/**
+ * Send-as-assistant: the owner's choice of sender, the only sender field a form posts. Missing means
+ * "me"; the assistant's address, name and signature are always read on the server. Passed on only
+ * when it is "assistant", so owner saves call the service exactly as before.
+ */
+const sendAs = z.enum(["me", "assistant"]).optional();
+const chosen = (v: "me" | "assistant" | undefined) => (v === "assistant" ? { sendAs: "assistant" as const } : {});
 
 async function guard() {
   const user = await requireUser();
@@ -48,12 +56,23 @@ function field(formData: FormData, name: string): string | undefined {
 
 const itemPath = (id: string, notice?: string) => `/queue/${id}${notice ? `?notice=${notice}` : ""}`;
 
+/**
+ * The notice after an executed approval. Send-as-assistant: the executor's sender refusals happen
+ * before any Gmail request, so they get their own notices instead of "failed" ("Gmail refused it").
+ */
+function approveOutcomeNotice(outcome: ExecutionOutcome): string {
+  if (outcome.kind === "succeeded") return "sent";
+  if (outcome.kind === "failed" && (outcome.code === "sender_unavailable" || outcome.code === "sender_check_failed")) return outcome.code;
+  return outcome.kind;
+}
+
 /** What the reply form shows again after a refused save (review N2: keep the mode and the typed text). */
 export type ReplyFormState = {
   /** Increases with every refused save, so the form remounts with these values. */
   seq: number;
   error: string;
-  values: { to: string; cc: string; subject: string; bodyText: string; includeQuote: boolean };
+  /** `sendAs` only when the owner chose the assistant. */
+  values: { to: string; cc: string; subject: string; bodyText: string; includeQuote: boolean; sendAs?: "assistant" };
 } | null;
 
 async function proposeFromForm(user: { id: string }, formData: FormData) {
@@ -67,6 +86,7 @@ async function proposeFromForm(user: { id: string }, formData: FormData) {
       subject: text(1_000),
       bodyText: text(200_000),
       includeQuote: z.enum(["on"]).optional(),
+      sendAs,
     })
     .parse({
       threadId: field(formData, "threadId"),
@@ -77,9 +97,11 @@ async function proposeFromForm(user: { id: string }, formData: FormData) {
       subject: field(formData, "subject"),
       bodyText: field(formData, "bodyText"),
       includeQuote: field(formData, "includeQuote"),
+      sendAs: field(formData, "sendAs"),
     });
   const includeQuote = input.includeQuote === "on";
-  const result = await proposeReply(db(), { ...input, userId: user.id, includeQuote });
+  const { sendAs: choice, ...fields } = input;
+  const result = await proposeReply(db(), { ...fields, userId: user.id, includeQuote, ...chosen(choice) });
   return { input, includeQuote, result };
 }
 
@@ -97,7 +119,11 @@ export async function proposeReplyFormAction(prev: ReplyFormState, formData: For
   const user = await guard();
   const { input, includeQuote, result } = await proposeFromForm(user, formData);
   if (!result.ok) {
-    return { seq: (prev?.seq ?? 0) + 1, error: result.error, values: { to: input.to, cc: input.cc, subject: input.subject, bodyText: input.bodyText, includeQuote } };
+    return {
+      seq: (prev?.seq ?? 0) + 1,
+      error: result.error,
+      values: { to: input.to, cc: input.cc, subject: input.subject, bodyText: input.bodyText, includeQuote, ...chosen(input.sendAs) },
+    };
   }
   revalidatePath("/queue");
   redirect(itemPath(result.itemId));
@@ -110,7 +136,8 @@ export type ComposeFormState = {
   error: string;
   /** Up to 10 of the owner's invalid address tokens, echoed back in the response only. */
   invalid: string[];
-  values: { accountId: string; to: string; cc: string; subject: string; bodyText: string };
+  /** `sendAs` only when the owner chose the assistant. */
+  values: { accountId: string; to: string; cc: string; subject: string; bodyText: string; sendAs?: "assistant" };
 } | null;
 
 /**
@@ -126,6 +153,7 @@ export async function proposeNewMessageFormAction(prev: ComposeFormState, formDa
       cc: text(20_000),
       subject: text(1_000),
       bodyText: text(200_000),
+      sendAs,
     })
     .parse({
       accountId: field(formData, "accountId"),
@@ -133,11 +161,21 @@ export async function proposeNewMessageFormAction(prev: ComposeFormState, formDa
       cc: field(formData, "cc"),
       subject: field(formData, "subject"),
       bodyText: field(formData, "bodyText"),
+      sendAs: field(formData, "sendAs"),
     });
-  const refuse = (error: string, invalid: string[] = []): ComposeFormState => ({ seq: (prev?.seq ?? 0) + 1, error, invalid, values: input });
+  const { sendAs: choice, ...typed } = input;
+  const refuse = (error: string, invalid: string[] = []): ComposeFormState => ({ seq: (prev?.seq ?? 0) + 1, error, invalid, values: { ...typed, ...chosen(choice) } });
   // No account picked (there is no default): refused before anything else.
   if (!uuid.safeParse(input.accountId).success) return refuse("no_account");
-  const result = await proposeNewMessage(db(), { userId: user.id, accountId: input.accountId, to: input.to, cc: input.cc, subject: input.subject, bodyText: input.bodyText });
+  const result = await proposeNewMessage(db(), {
+    userId: user.id,
+    accountId: input.accountId,
+    to: input.to,
+    cc: input.cc,
+    subject: input.subject,
+    bodyText: input.bodyText,
+    ...chosen(choice),
+  });
   if (!result.ok) return refuse(result.error, result.invalid ?? []);
   revalidatePath("/queue");
   redirect(itemPath(result.itemId));
@@ -154,6 +192,7 @@ export async function editItemAction(formData: FormData) {
       subject: text(1_000),
       bodyText: text(200_000),
       includeQuote: z.enum(["on"]).optional(),
+      sendAs,
     })
     .parse({
       itemId: field(formData, "itemId"),
@@ -163,8 +202,10 @@ export async function editItemAction(formData: FormData) {
       subject: field(formData, "subject"),
       bodyText: field(formData, "bodyText"),
       includeQuote: field(formData, "includeQuote"),
+      sendAs: field(formData, "sendAs"),
     });
-  const result = await editItem(db(), { ...input, userId: user.id, includeQuote: input.includeQuote === "on" });
+  const { sendAs: choice, ...fields } = input;
+  const result = await editItem(db(), { ...fields, userId: user.id, includeQuote: input.includeQuote === "on", ...chosen(choice) });
   revalidatePath("/queue");
   if (!result.ok) redirect(result.error === "stale" || result.error === "not_found" ? itemPath(input.itemId, "stale") : `${itemPath(input.itemId)}?edit=1&error=${result.error}`);
   redirect(itemPath(input.itemId, "edited"));
@@ -211,7 +252,7 @@ export async function approveItemAction(formData: FormData) {
   });
   revalidatePath("/queue");
   let notice: string;
-  if (result.kind === "executed") notice = result.outcome.kind === "succeeded" ? "sent" : result.outcome.kind;
+  if (result.kind === "executed") notice = approveOutcomeNotice(result.outcome);
   else if (result.kind === "not_claimed") notice = "in_progress";
   else notice = result.result.kind === "blocked" ? result.result.reason : "stale";
   redirect(itemPath(input.itemId, notice));

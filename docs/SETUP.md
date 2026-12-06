@@ -286,6 +286,7 @@ Alex uses the Claude API for three things:
 - **Triage:** Haiku 5.5 labels recent inbox mail with a category, a needs-reply flag and a one-line summary. This is advisory only: nothing is hidden or moved.
 - **Drafts:** Opus 5.5 writes a reply's body text, but only when you click **Draft reply with AI**. The draft becomes a pending queue item. Recipients, account, subject and threading are set by Alex, and nothing is sent until you approve it.
 - **Suggested replies (QR2):** Haiku 5.5 suggests up to three short replies, but only when you click **Suggest replies**; one click saves the one you pick as a pending queue item. See section 17.
+- **The assistant's voice (send-as-assistant):** on an account where sending as your assistant is on, drafts and suggestions can be written as the assistant instead of you. See section 18.
 
 Without an API key every AI feature is off and the app shows "AI not configured". Everything else works as before.
 
@@ -333,7 +334,7 @@ This sends **one fixed synthetic email**, never real mail, through the same requ
    node --experimental-strip-types scripts/ai-smoke.mjs
    ```
 
-4. Expect two lines (`triage:` and `draft:`; since QR2 a third, `suggest:`, see section 17.3). Each should show `stop_reason=end_turn`, non-zero `input` and `output`, and a small `cost_estimate`: roughly $0.001 for triage, a few cents for the draft.
+4. Expect two lines (`triage:` and `draft:`; since QR2 a third, `suggest:`, see section 17.3; since send-as-assistant two more, `draft-assistant:` and `suggest-assistant:`, see section 18.4). Each should show `stop_reason=end_turn`, non-zero `input` and `output`, and a small `cost_estimate`: roughly $0.001 for triage, a few cents for the draft.
 5. Close the shell (or run `unset ANTHROPIC_API_KEY`).
 
 Run `node --experimental-strip-types scripts/ai-smoke.mjs --dry-run` first if you only want to see that the requests build (no key, no call).
@@ -571,3 +572,80 @@ If the `suggest:` line fails with `status=400`, the request shape needs changing
 3. Approve it, and check that the email arrives in that other account with the text, signature and quote, in the same conversation.
 4. Open **AI usage** and check the "Suggestions" line counts the call.
 5. Optionally, try a conversation in another language and note whether the suggestions are useful; Alex drops any suggestion with something that looks like a link or a number of 7 or more digits (also when split by spaces, dashes, dots or brackets), so a conversation about dates or phone numbers may get fewer suggestions, or none.
+
+## 18. Send as your assistant
+
+On an account where you set it up and turn it on (the business account), every reply, Reply all, AI draft, AI suggestion set and new email offers a choice: send as you (the default) or as your assistant. Sending as the assistant uses the assistant's own address (an alias of your mailbox) with the assistant's first name, adds the assistant's signature (first name, "title, company name", website; written by you on **Settings**, no AI mention), and AI text is written in the assistant's voice. Quick-reply templates always send as you. See "Send as the assistant" in `docs/ARCHITECTURE.md`.
+
+There's **no new Google scope and no reconnect**: Alex only reads the alias's entry in Gmail's "Send mail as" list with the `gmail.modify` access every account already granted, and it never changes Gmail settings. There's no new environment variable or secret.
+
+What Google doesn't document, and these steps check live: that Gmail sends an API message from an accepted "Send mail as" alias when Alex sets it as the From address, whether Gmail adds the alias's own reply-to address or signature to such a message, and whether a Workspace alias reads as "accepted". Alex fails safe: it sends as the assistant only when Gmail lists the alias as accepted when you save or check it, when you approve (the stored state), and again in a live check right before each send. Otherwise nothing is sent.
+
+### 18.1 Set up the alias in Google Workspace and Gmail
+
+1. **Google Workspace Admin console** (admin.google.com), signed in as an admin: **Directory > Users**, click your own user (the business account), then **Add Alternate Emails** (Google's page linked below shows where it is). Type the assistant's address (the alias) and save. Google says this can take up to 24 hours to work (https://support.google.com/a/answer/33327). Don't create a separate user or mailbox for the assistant: replies to the alias must arrive in this mailbox, which is the one Alex reads.
+2. **Gmail** (the business account, in a browser): the gear icon > **See all settings** > **Accounts** > **Send mail as** > **Add another email address**. A small window opens.
+   - **Name**: the assistant's first name.
+   - **Email address**: the alias.
+   - Keep **Treat as an alias** ticked (so replies arrive in this inbox; https://support.google.com/a/answer/1710338). Don't untick it.
+   - Continue. If Gmail asks for an outgoing mail (SMTP) server, stop and tell the developer: Alex expects a Workspace alias of this mailbox (step 1), sent through Gmail's own servers.
+   - If Gmail says it sent a confirmation email, it arrives in this same inbox: open it and click the link (https://support.google.com/mail/answer/22370).
+3. Still under **Send mail as**, the alias is now listed. Leave its **reply-to address** empty and don't make it the default address: Alex chooses the sender per email itself. Don't set a Gmail signature for the alias: Alex adds the assistant's signature itself, and Google doesn't document whether Gmail would add its own as well (18.4 checks this).
+
+### 18.2 Database migration (before merging)
+
+**Run this before merging to `main`.** The new code reads the new table on every reply, AI draft, suggestion and compose save, on the thread page, the compose page, every queue item page and Settings, and reads the new column on every thread page, so until the migration is applied these fail. Apply 0001–0008 first if they aren't applied yet (sections 6.0, 8, 11.1, 12.1, 14.1, 15.1, 16.1 and 17.1); `npm run db:migrate` applies whatever is missing, in order. Migration `drizzle/0009_send_as_assistant.sql` only adds things, so the code already deployed keeps working after it:
+- the table `assistant_identities` (one row per connected account where you set up the assistant), with two foreign keys (both cascade: to the account, so Disconnect deletes it, and to the user), nine check constraints (among them: it can only be turned on while its alias check says "verified") and one unique index (an alias can't be set up on two of your accounts)
+- the column `reply_suggestions.sender` (`me` or `assistant`, default `me`) with its check constraint. Existing suggestion sets read as `me`. A constant default doesn't rewrite the table.
+
+It adds no enum value and changes no existing column, type or row.
+
+PowerShell, from the repo folder (the same steps as for earlier migrations):
+
+1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the command in step 2.
+2. In PowerShell, run this one line, with the connection string between the single quotes:
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+   ```
+
+3. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it.
+4. If you see an error instead, don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer.
+
+Git Bash, if you prefer it:
+
+```bash
+DATABASE_URL='<the pooled connection string>' npm run db:migrate
+```
+
+### 18.3 Turn it on in Alex (after merging)
+
+1. Open **Settings**. At the bottom, under **Send as your assistant**, there's one block per Google account. Use the block for the **business account**; leave the others empty.
+2. Fill in:
+   - **Assistant's address**: the alias from 18.1.
+   - **First name**: the assistant's first name (letters, spaces, `.`, the apostrophes `'` and `’`, and `-` only).
+   - **Title**: starts as "Executive Assistant"; keep or change it.
+   - **Company name** and **Website** (for example `example.com` or `https://example.com`).
+   - **How your assistant refers to you**: how AI drafts written as the assistant should name you (for example your first name, or a title and surname; the same characters as the first name).
+3. Click **Save and check**. Alex asks Gmail once. You see "Assistant settings saved and checked with Gmail" at the top, and in the block one of:
+   - "Gmail lists this address as a verified send-as address of this account": go on to step 4.
+   - "Gmail says this address is waiting for verification": click the link in the confirmation email (18.1, step 2), then **Check again**. If Gmail's settings show the address as ready but Alex still says "waiting for verification", stop and tell the developer (Google may not report Workspace aliases as "accepted"; Alex won't loosen this on its own).
+   - "This address isn't in this account's 'Send mail as' list in Gmail": check 18.1 step 2, then **Check again**.
+   - "That's this account's own address": use the alias, not the account's address.
+   - "The last check couldn't be completed": a temporary problem; **Check again** later. Any result shown above it, and its "checked" time, are from the last check that did complete.
+4. Check the signature preview under the form: three lines (first name; title, company name; website). Edit the fields and **Save and check** again if needed.
+5. If a warning about **Treat as an alias** or a **reply-to address** appears at the top (only after a check where Gmail found the alias: verified or waiting for verification), fix it in Gmail (18.1 steps 2–3), then **Check again**. Alex doesn't block on these, but replies to the assistant may not reach Alex otherwise, or Gmail may add a reply-to.
+6. Click **Turn on**. Alex asks Gmail once more and the block says **On**.
+
+**Turn off** stops new emails from being sent as the assistant (items already waiting can't be approved until you edit them to send as you, or turn it back on). **Remove** (with the tick) deletes the assistant settings for that account. Disconnecting the account also deletes them.
+
+### 18.4 After merging: live checks
+
+The automated tests use a fake Gmail, so these are the only checks against Gmail. Send only to **another of your own addresses** until all of them pass.
+
+1. **Check result**: in Settings the business account's block says "Gmail lists this address as a verified send-as address of this account" and **On** (18.3).
+2. **New email as the assistant**: **Compose**, pick the business account, choose **My assistant** under "Send as", write to your other address, **Save for approval**. The approval page shows From as the assistant's first name and the alias in bold, "Sent as your assistant, from the Business account …", the "As your assistant" badge, the assistant's signature under the message and "Includes your assistant's signature (from Settings)." Approve it. In your other mailbox, check: it's from the assistant's first name and the alias; exactly **one** signature (the assistant's); and in **Show original**, no `Reply-To:` header. If any of these is wrong, turn the assistant off in Settings and tell the developer.
+3. **Reply as the assistant**: in your other mailbox, reply to that email. In Alex, open the conversation in the business account (after the next sync, up to 5 minutes; this also checks that replies to the alias reach Alex's Inbox), click **Reply**, choose **My assistant**, save and approve. Check that it lands in the same conversation in both mailboxes.
+4. **Sent copy**: after the next sync, the sent reply appears in the conversation in Alex.
+5. **Blocked when off**: save another reply as the assistant (don't approve it), then **Turn off** in Settings. Approve the item: it's refused with "Sending as your assistant is turned off or no longer verified for this account. Nothing was sent." Turn the assistant back on afterwards, or cancel the item.
+6. **AI smoke** (owner-run, from your own terminal, as in section 11.4): the script now prints five lines; `draft-assistant:` and `suggest-assistant:` use a fixed sample identity. Both should show `stop_reason=end_turn`. Then in Alex, on a conversation in the business account, choose **My assistant** and click **Draft reply with AI**, and separately **Suggest replies** with **My assistant**: check that the text is written as the assistant, refers to you as you set in Settings, and doesn't mention AI. A set of suggestions made for the assistant is labelled "Suggested replies to send as your assistant." If the voice is wrong, tell the developer (the prompt wording is new and untested against the live API).

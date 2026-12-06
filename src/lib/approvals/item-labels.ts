@@ -22,3 +22,12 @@ export function itemLabels(item: { source: "owner" | "ai"; origin: "template" | 
   }
   return { badge: null, aiLine: null, quickReply: item.origin === "template" };
 }
+
+/** Send-as-assistant: the "As your assistant" badge for an item whose payload has an assistant sender. */
+export const ASSISTANT_BADGE = "As your assistant";
+
+export function sentAsAssistant(payload: unknown): boolean {
+  if (payload === null || typeof payload !== "object" || !("sender" in payload)) return false;
+  const sender = (payload as { sender: unknown }).sender;
+  return sender !== null && typeof sender === "object" && (sender as { as?: unknown }).as === "assistant";
+}

@@ -254,6 +254,7 @@ describe("Suggest replies (suggestRepliesAction)", () => {
     expect(src).toMatch(/const \{ suggestRepliesNow \} = await import\("@\/lib\/ai\/runtime"\);/);
     expect(src).not.toMatch(/^import [^;]*from "@\/lib\/ai\//m);
     // The redirect is outside the guarded call.
-    expect(src).toMatch(/const result = await guardedWrite\("suggestReplies", \(\) => suggestRepliesNow\(\{ userId: user\.id, threadId \}\)\);\n/);
+    // Send-as-assistant (plan §4.6, deliberate): the owner's sender choice is passed on only when it is "assistant".
+    expect(src).toMatch(/const result = await guardedWrite\("suggestReplies", \(\) => suggestRepliesNow\(\{ userId: user\.id, threadId, \.\.\.chosen\(sender\.data\) \}\)\);\n/);
   });
 });

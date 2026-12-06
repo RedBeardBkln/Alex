@@ -235,22 +235,23 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy has the owner-approved signature sentences (phase email-signatures, plan 9.1, Round 2)", () => {
     const t = text.privacy!;
-    // QR1 and then QR2 (quick-replies 01a Rounds 2, 3 and 4) moved the date on; the signature sentences below are unchanged.
-    expect(site.LAST_UPDATED).toBe("2026-12-03");
+    // QR1 and then QR2 (quick-replies 01a Rounds 2, 3 and 4) moved the date on. Send-as-assistant (plan §10.1, owner Q6 a)
+    // changed three of the sentences below ("as the owner", "their sender,", "and assistant settings").
+    expect(site.LAST_UPDATED).toBe("2026-12-06");
     expect(t).toContain(
-      "reads the signature set in Gmail's settings for each connected address (every 5 minutes) and adds a plain-text copy of it to every email Alex sends: its text, with link addresses written out, but no images or formatting;",
+      "reads the signature set in Gmail's settings for each connected address (every 5 minutes) and adds a plain-text copy of it to every email Alex sends as the owner: its text, with link addresses written out, but no images or formatting;",
     );
     expect(t).toContain("for each connected account, a plain-text copy of its Gmail signature (not the original formatting) and when Alex last checked it;");
-    expect(t).toContain("emails waiting for approval, approved, sent, rejected or cancelled, with their recipients and text, including the signature;");
+    expect(t).toContain("emails waiting for approval, approved, sent, rejected or cancelled, with their sender, recipients and text, including the signature;");
     expect(t).toContain(
       "along with any instruction the owner types. Alex doesn't send its stored copy of the owner's signature; a signature that is part of a message in the conversation (including emails Alex sent) is sent as part of that text.",
     );
-    expect(t).toContain("and all of that account's stored mail, AI results, approval-queue items and signature copy. Tasks stay:");
+    expect(t).toContain("and all of that account's stored mail, AI results, approval-queue items, signature copy and assistant settings. Tasks stay:");
   });
 
   it("/privacy has the owner-approved quick-reply templates bullet (quick-replies QR1, A.9, Round 2)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-12-03");
+    expect(site.LAST_UPDATED).toBe("2026-12-06");
     expect(t).toContain(
       "quick-reply templates the owner writes (a title and the reply text). They aren't tied to a connected account, so disconnecting an account doesn't delete them; they stay until the owner deletes them;",
     );
@@ -269,9 +270,33 @@ describe("public pages render static content with no session or database", () =>
     );
   });
 
+  it("/privacy and /about have the owner-approved send-as-assistant text (send-as-assistant plan §10.1, owner Q6 a)", () => {
+    const t = text.privacy!;
+    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    expect(t).toContain(
+      'if the owner sets up an assistant address for an account, checks that Gmail lists that address as a verified "Send mail as" address of the account: when the owner saves or re-checks it, and again just before sending each email from it;',
+    );
+    expect(t).toContain(
+      "for an account where the owner sets up sending as their assistant: the assistant's sending address, name, title, company name and website, how the assistant refers to the owner, whether it is turned on, and the result of the last check of that address in Gmail;",
+    );
+    expect(t).toContain(
+      "is sent as part of that text. When the owner chooses to send as their assistant, Alex also sends the assistant's name, title and company name and how the assistant refers to the owner, so that the draft is written in the assistant's voice. Alex doesn't add the assistant's address, website or signature; if the assistant has already written in the conversation, those are part of that text.",
+    );
+    // Security review SF1 (01a Round 3, Q9): the old flat "it doesn't send the assistant's address" is gone.
+    expect(t).not.toContain("it doesn't send the assistant's address");
+    expect(t).toContain(
+      "(a reply the owner already sent, from a template or not, is part of the conversation). As for drafting, when the owner asks for suggestions to send as their assistant, the assistant's name, title and company name and how the assistant refers to the owner are sent too.",
+    );
+    expect(text.about).toContain(
+      "Alex adds the signature set in Gmail to each one, as plain text. On an account where the owner has set up an assistant address, the owner can instead send an email as their assistant, with the assistant's own signature, which the owner writes in Alex.",
+    );
+    // The /terms page is unchanged (§10.2).
+    expect(text.terms).toContain("Alex never sends anything by itself");
+  });
+
   it("/privacy has the owner-approved suggested-replies text (quick-replies QR2, B.10, Round 3; Round 4 SF1 wording)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-12-03");
+    expect(site.LAST_UPDATED).toBe("2026-12-06");
     expect(t).toContain(
       "AI results: each message's category and a summary of up to 200 characters, and the latest suggested replies for a conversation where the owner asked for them;",
     );

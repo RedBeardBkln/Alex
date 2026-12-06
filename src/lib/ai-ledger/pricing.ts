@@ -59,7 +59,11 @@ export const usdToMicros = (usd: number) => Math.round(usd * 1_000_000);
  * - B: the fixed parts fit in the 2,000-token allowance. The request without messages is 3,530
  *   characters of JSON (5,587 with a 2,000-character instruction), and the owner's smoke run of
  *   2026-11-20 measured about 1,584 tokens of fixed overhead for a draft (input plus cache write),
- *   so a maximum-length instruction may go slightly over (fractions of a cent).
+ *   so a maximum-length instruction may go slightly over (fractions of a cent). Send-as-assistant:
+ *   the assistant-voice request (its own system prompt plus the identity line in the user turn) is
+ *   at most ASSISTANT_REQUEST_EXTRA_CHARS (1,500) characters longer than the owner request with the
+ *   longest identity values (a test checks), about 375 more tokens at 4 characters a token; real
+ *   token counts for it are unverified until the owner's smoke run.
  * Keep in step with DRAFT_MAX_TOKENS and THREAD_TEXT_CAP in src/lib/ai/prompts.ts (a test checks).
  */
 export const DRAFT_RESERVED_INPUT_TOKENS = 30_000 + 2_000;
@@ -94,7 +98,7 @@ export const TRIAGE_RESERVED_COST_MICROS = costUsdMicros("claude-haiku-5-5", {
  * Haiku 5.5 at SUGGEST_MAX_TOKENS 1,024 output, and the read_thread tool result (at most
  * SUGGEST_THREAD_CAP, 12,000 code units, headers included, by construction) at one token per code
  * unit, plus 2,000 tokens of prompt and structure. 14,000 × $0.10 + 1,024 × $0.50 per MTok = 1,912 µ$.
- * The same assumptions A and B as the draft reserve apply.
+ * The same assumptions A and B as the draft reserve apply (the assistant-voice variant included).
  * Keep in step with SUGGEST_MAX_TOKENS and SUGGEST_THREAD_CAP in src/lib/ai/prompts.ts (a test checks).
  */
 export const SUGGEST_RESERVED_INPUT_TOKENS = 12_000 + 2_000;

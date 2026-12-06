@@ -6,6 +6,7 @@ import { ambiguousFailureCost } from "@/lib/ai-ledger/pricing";
 import { auditCapReachedOnce, emptyUsage, finishAiCall, finishDraftCall, SPEND_LIMIT_CODE, startDraftCall, type DraftClosing } from "@/lib/ai-ledger/ledger";
 import { extractAddresses } from "@/lib/approvals/addresses";
 import { proposeAiReply, replyContext } from "@/lib/approvals/service";
+import { assistantFor } from "@/lib/assistant/store";
 import { auditForAccount } from "@/lib/db-locks";
 import { cleanDraftBody } from "./parse";
 import { DRAFT_MODEL } from "./prompts";
@@ -24,7 +25,10 @@ export type DraftDeps = { db: Executor; provider: DraftProvider | null; now?: ()
 
 export type DraftResult =
   | { ok: true; itemId: string }
-  | { ok: false; code: "not_configured" | "not_found" | "capped" | "in_flight" | "refused" | "invalid" | "error" | "proposal" | "account_disconnected" };
+  | {
+      ok: false;
+      code: "not_configured" | "not_found" | "capped" | "in_flight" | "refused" | "invalid" | "error" | "proposal" | "account_disconnected" | "assistant_unavailable";
+    };
 
 /** O2 (phase-2-followups-2): the result, audit and (for a finished or skipped call) ai_calls code when the account was disconnected. */
 const DISCONNECTED = "account_disconnected";
@@ -57,13 +61,17 @@ export async function threadForDraft(ex: Executor, userId: string, threadId: str
 
 export async function draftReply(
   deps: DraftDeps,
-  input: { userId: string; threadId: string; mode: "reply" | "all"; instruction: string | null },
+  input: { userId: string; threadId: string; mode: "reply" | "all"; instruction: string | null; sendAs?: "me" | "assistant" },
 ): Promise<DraftResult> {
   const now = (deps.now ?? (() => new Date()))();
   if (!deps.provider) return { ok: false, code: "not_configured" };
   const ctx = await replyContext(deps.db, input.userId, input.threadId);
   if (!ctx) return { ok: false, code: "not_found" };
   const accountId = ctx.account.id;
+  // Send-as-assistant (plan §4.6): the assistant's voice only when the owner chose it and the
+  // account's assistant is available; otherwise refused before any ai_calls row or model call.
+  const assistant = input.sendAs === "assistant" ? await assistantFor(deps.db, input.userId, accountId) : null;
+  if (input.sendAs === "assistant" && !assistant) return { ok: false, code: "assistant_unavailable" };
 
   // Single-flight and caps in one locked transaction (review round 1, D4): a second request for this
   // thread while one is in flight makes no model call, and in-flight calls count toward the caps.
@@ -89,7 +97,8 @@ export async function draftReply(
 
   // O2 (phase-2-followups-2): every write below that carries the account id locks the account first
   // (auditForAccount, finishDraftCall), so a Disconnect during the call can't make it fail its FK.
-  if (!(await auditForAccount(deps.db, { userId: input.userId, accountId, action: "ai.draft_requested", detail: { threadId: input.threadId } }))) {
+  const requested = { threadId: input.threadId, ...(assistant ? { sender: "assistant" } : {}) };
+  if (!(await auditForAccount(deps.db, { userId: input.userId, accountId, action: "ai.draft_requested", detail: requested }))) {
     // Gone before the model call: none is made, so the row is finished at $0.
     await finishDraftCall(deps.db, {
       ...base,
@@ -104,7 +113,10 @@ export async function draftReply(
   let out: DraftOutcome;
   try {
     const messages = await threadForDraft(deps.db, input.userId, input.threadId);
-    out = await deps.provider.draft({ messages, ownerInstruction: input.instruction }, AbortSignal.timeout(deps.timeoutMs ?? DRAFT_TIMEOUT_MS));
+    out = await deps.provider.draft(
+      { messages, ownerInstruction: input.instruction, ...(assistant ? { voice: assistant.voice } : {}) },
+      AbortSignal.timeout(deps.timeoutMs ?? DRAFT_TIMEOUT_MS),
+    );
   } catch {
     out = { status: "error", body: null, notes: null, errorCode: "unexpected", usage: emptyUsage(deps.provider.id, DRAFT_MODEL) };
   }
@@ -133,7 +145,15 @@ export async function draftReply(
 
   let proposed: Awaited<ReturnType<typeof proposeAiReply>>;
   try {
-    proposed = await proposeAiReply(deps.db, { userId: input.userId, threadId: input.threadId, parentMessageId: ctx.parent.id, mode: input.mode, body });
+    // The sender is the owner's choice, re-checked by the save (assistant_unavailable if it went away meanwhile).
+    proposed = await proposeAiReply(deps.db, {
+      userId: input.userId,
+      threadId: input.threadId,
+      parentMessageId: ctx.parent.id,
+      mode: input.mode,
+      body,
+      ...(assistant ? { sendAs: "assistant" as const } : {}),
+    });
   } catch (err) {
     await finishAiCall(deps.db, start.callId, { status: "ok", errorCode: "proposal_error", usage: out.usage });
     throw err;

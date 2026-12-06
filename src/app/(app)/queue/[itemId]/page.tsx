@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
 import { extractAddresses } from "@/lib/approvals/addresses";
-import { itemLabels } from "@/lib/approvals/item-labels";
+import { ASSISTANT_BADGE, itemLabels } from "@/lib/approvals/item-labels";
+import { sameAddress } from "@/lib/assistant/identity";
 import { outgoingBody } from "@/lib/approvals/payload";
 import { invisibleCharacters, linksNotInThread, newRecipients, subjectWarnings, type InvisibleFinding } from "@/lib/approvals/warnings";
 import { newRecipientLimit } from "@/lib/approvals/recipients";
@@ -11,6 +12,7 @@ import { getItemView, MARK_NOT_SENT_AFTER_MS, STUCK_EXECUTING_MS } from "@/lib/a
 import { requireUser } from "@/lib/session";
 import { LocalTime } from "../../../local-time";
 import { MessageBody } from "../../inbox/[threadId]/message-body";
+import { SendAsRadio } from "../../send-as-ui";
 import { EDIT_SIGNATURE_NOTE } from "../../signature-ui";
 import {
   approveItemAction,
@@ -45,6 +47,12 @@ const NOTICES: Record<string, string> = {
   new_recipient_limit: "Today's limit for first-time recipients is reached. Nothing was sent. It resets at 00:00 UTC.",
   hash_mismatch: "This item's stored content doesn't match its checksum, so it can't be approved.",
   not_found: "This item no longer exists.",
+  // Send-as-assistant.
+  assistant_unavailable:
+    "Sending as your assistant is turned off or no longer verified for this account. Nothing was sent. Edit it to send as yourself, or fix it in Settings.",
+  sender_unavailable:
+    "Not sent: sending as your assistant isn't available for this account any more (turned off, or Gmail no longer lists the address as verified). Edit it to send as yourself, or fix it in Settings.",
+  sender_check_failed: "Not sent: Alex couldn't check your assistant's address with Gmail right before sending. Nothing was sent; try again later.",
 };
 
 const ERROR_CODES: Record<string, string> = {
@@ -59,6 +67,10 @@ const ERROR_CODES: Record<string, string> = {
   gmail_shape: "Gmail answered, but the answer couldn't be read.",
   stuck: "The send didn't finish.",
   executor_error: "Something failed during the send.",
+  // Send-as-assistant: refused before any send request.
+  sender_unavailable:
+    "Sending as your assistant isn't available for this account any more (turned off, or Gmail no longer lists the address as verified), so it wasn't sent.",
+  sender_check_failed: "Alex couldn't check your assistant's address with Gmail right before sending, so it wasn't sent.",
 };
 
 const EDIT_ERRORS: Record<string, string> = {
@@ -71,6 +83,7 @@ const EDIT_ERRORS: Record<string, string> = {
   empty_subject: "Add a subject.",
   empty_body: "Write a message.",
   idn_not_punycode: "Internationalised domains must be typed in their xn-- (punycode) form.",
+  assistant_unavailable: "Sending as your assistant is turned off or no longer verified for this account. Choose Me, or fix it in Settings.",
 };
 
 /** S3 (phase-2-followups-3): shown on AI items when the link check saw only the newest part of the thread. Fixed text. */
@@ -82,6 +95,13 @@ const SIGNATURE_NONE = "No signature: none was available for this account when t
 const SIGNATURE_LEGACY = "Saved before Alex added signatures, so none will be sent.";
 const SIGNATURE_LEGACY_EDIT = "Edit and save to add your current one.";
 const SIGNATURE_CHANGED = "Your Gmail signature has changed since this was saved. Edit and save to use the current one.";
+
+/** Send-as-assistant: fixed lines and warnings (plan §4.8). */
+const ASSISTANT_SIGNATURE_INCLUDED = "Includes your assistant's signature (from Settings).";
+const ASSISTANT_UNAVAILABLE_WARNING =
+  "Sending as your assistant is turned off or no longer verified for this account. Approving will fail; edit it to send as yourself, or fix it in Settings.";
+const ASSISTANT_CHANGED = "Your assistant's name, address or signature has changed since this was saved. Edit and save to use the current one.";
+const ASSISTANT_EDIT_GONE = "Your assistant isn't available for this account, so saving sends this as you.";
 
 /** Phase 2d: the account_mismatch notice for a new message, which has no thread. */
 const NEW_MESSAGE_ACCOUNT_MISMATCH = "This message's account is no longer one of your connected accounts, or the item was changed, so it can't be sent.";
@@ -165,8 +185,19 @@ export default async function QueueItemPage({
   const quoteInvisible = invisibleCharacters(shown.quote?.included ? shown.quote.text : "");
   // Phase email-signatures: the snapshot is `{ text }`, null (none was available), or absent (saved before signatures).
   const signatureInvisible = invisibleCharacters(shown.signature?.text ?? "");
-  // Q3d (advisory, no tick): the account's current signature differs from the one saved with this item.
-  const signatureChanged = open && shown.signature !== undefined && (shown.signature?.text ?? null) !== view.currentSignatureText;
+  // Q3d (advisory, no tick): the account's current signature differs from the one saved with this item (owner items only).
+  const signatureChanged = open && !shown.sender && shown.signature !== undefined && (shown.signature?.text ?? null) !== view.currentSignatureText;
+  // Send-as-assistant: approval needs the account's assistant available on the item's alias; a changed
+  // name, alias spelling or signature is advisory (the snapshot is what is sent).
+  const sender = shown.sender ?? null;
+  const assistantNow = view.assistant;
+  const assistantUnavailable = open && !!sender && !(assistantNow && sameAddress(assistantNow.address, sender.address));
+  const assistantChanged =
+    open &&
+    !!sender &&
+    !assistantUnavailable &&
+    !!assistantNow &&
+    (assistantNow.name !== sender.name || assistantNow.address !== sender.address || assistantNow.signatureText !== (shown.signature?.text ?? null));
   const unknownLinks = isAi ? linksNotInThread(shown.bodyText, view.threadHaystack) : [];
   // S3 (phase-2-followups-3): only the newest part of a very long thread was checked for links.
   const haystackTruncated = isAi && view.threadHaystackTruncated;
@@ -202,12 +233,31 @@ export default async function QueueItemPage({
           {labels.quickReply && (
             <span className="rounded-full border border-[var(--border)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">Quick reply</span>
           )}
+          {sender && (
+            <span className="rounded-full border border-[var(--border)] px-2 py-0.5 normal-case tracking-normal text-[var(--text)]">{ASSISTANT_BADGE}</span>
+          )}
         </p>
         {labels.aiLine && <p className="mt-1 font-medium">{labels.aiLine}</p>}
         <dl className="mt-3 grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2">
           <dt className="text-[var(--muted)]">From</dt>
           <dd>
-            {account ? (
+            {sender ? (
+              <>
+                <strong>
+                  {sender.name} <span className="font-mono">{sender.address}</span>
+                </strong>
+                <br />
+                <span className="text-[var(--muted)]">
+                  {account ? (
+                    <>
+                      Sent as your assistant, from the {account.label === "business" ? "Business" : "Personal"} account <span className="font-mono">{account.email}</span>
+                    </>
+                  ) : (
+                    "Sent as your assistant (account disconnected)"
+                  )}
+                </span>
+              </>
+            ) : account ? (
               <>
                 <span className="font-medium">{account.email}</span> ({account.label === "business" ? "Business" : "Personal"})
               </>
@@ -285,6 +335,8 @@ export default async function QueueItemPage({
           {quoteInvisible.count > 0 && <InvisibleWarning where="quoted text" finding={quoteInvisible} />}
           {signatureInvisible.count > 0 && <InvisibleWarning where="signature" finding={signatureInvisible} />}
           {signatureChanged && <Warning>{SIGNATURE_CHANGED}</Warning>}
+          {assistantUnavailable && <Warning>{ASSISTANT_UNAVAILABLE_WARNING}</Warning>}
+          {assistantChanged && <Warning>{ASSISTANT_CHANGED}</Warning>}
           {unknownLinks.length > 0 && (
             <Warning>
               The AI draft mentions links or domains that don&apos;t appear in this thread: <span className="font-mono">{unknownLinks.join(", ")}</span>. Check them before sending.
@@ -336,7 +388,9 @@ export default async function QueueItemPage({
         <h2 className="mt-4 font-medium">Message (exactly as it will be sent)</h2>
         <pre className="mt-1 max-w-full whitespace-pre-wrap break-words rounded-md border border-[var(--border)] bg-[var(--bg)] p-3 font-mono text-sm">{outgoingBody(shown)}</pre>
         <p className="mt-1 text-xs text-[var(--muted)]">
-          {shown.signature
+          {sender
+            ? ASSISTANT_SIGNATURE_INCLUDED
+            : shown.signature
             ? SIGNATURE_INCLUDED
             : shown.signature === null
               ? SIGNATURE_NONE
@@ -432,6 +486,10 @@ export default async function QueueItemPage({
               <span className="text-[var(--muted)]">Message (plain text)</span>
               <textarea name="bodyText" rows={10} required={isNew} maxLength={100_000} defaultValue={view.payload.bodyText} className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2" />
             </label>
+            {account && assistantNow && (
+              <SendAsRadio ownerAddress={account.email} assistant={assistantNow} value={view.payload.sender ? "assistant" : "me"} />
+            )}
+            {view.payload.sender && !assistantNow && <p className="rounded-md bg-[var(--warn-bg)] px-3 py-2">{ASSISTANT_EDIT_GONE}</p>}
             <p className="text-[var(--muted)]">{EDIT_SIGNATURE_NOTE}</p>
             {isNew && <p className="text-[var(--muted)]">The sending account can&apos;t be changed. To send from another account, cancel this and compose again.</p>}
             {!isNew && (view.payload.quote || parentHasText) && (

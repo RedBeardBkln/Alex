@@ -42,8 +42,13 @@ export default function PrivacyPage() {
             <li>reads sent messages, but only in conversations Alex already holds, plus emails Alex itself sent;</li>
             <li>
               reads the signature set in Gmail&apos;s settings for each connected address (every 5 minutes) and adds a
-              plain-text copy of it to every email Alex sends: its text, with link addresses written out, but no images
-              or formatting;
+              plain-text copy of it to every email Alex sends as the owner: its text, with link addresses written out,
+              but no images or formatting;
+            </li>
+            <li>
+              if the owner sets up an assistant address for an account, checks that Gmail lists that address as a
+              verified &quot;Send mail as&quot; address of the account: when the owner saves or re-checks it, and again
+              just before sending each email from it;
             </li>
             <li>
               sends an email <strong>only after the owner approves it</strong> in Alex&apos;s approval queue.
@@ -80,6 +85,11 @@ export default function PrivacyPage() {
           Alex last checked it;
         </li>
         <li>
+          for an account where the owner sets up sending as their assistant: the assistant&apos;s sending address, name,
+          title, company name and website, how the assistant refers to the owner, whether it is turned on, and the
+          result of the last check of that address in Gmail;
+        </li>
+        <li>
           the email it reads: headers (sender, recipients, subject, date), the text and HTML of the message, a cleaned-up
           copy for safe display, Gmail&apos;s labels, and attachment names, types and sizes;
         </li>
@@ -88,8 +98,8 @@ export default function PrivacyPage() {
           replies for a conversation where the owner asked for them;
         </li>
         <li>
-          the approval queue: emails waiting for approval, approved, sent, rejected or cancelled, with their recipients
-          and text, including the signature;
+          the approval queue: emails waiting for approval, approved, sent, rejected or cancelled, with their sender,
+          recipients and text, including the signature;
         </li>
         <li>
           tasks the owner writes: title, notes, deadline and priority, and the owner&apos;s time-zone setting. A task the
@@ -125,7 +135,11 @@ export default function PrivacyPage() {
           <strong>Drafting</strong> happens only when the owner clicks &quot;Draft reply with AI&quot;. The text of that one
           conversation is sent (cut to a fixed size), along with any instruction the owner types. Alex doesn&apos;t send
           its stored copy of the owner&apos;s signature; a signature that is part of a message in the conversation
-          (including emails Alex sent) is sent as part of that text.
+          (including emails Alex sent) is sent as part of that text. When the owner chooses to send as their
+          assistant, Alex also sends the assistant&apos;s name, title and company name and how the assistant refers to
+          the owner, so that the draft is written in the assistant&apos;s voice. Alex doesn&apos;t add the assistant&apos;s
+          address, website or signature; if the assistant has already written in the conversation, those are part of
+          that text.
         </li>
         <li>
           <strong>Suggested replies</strong> happen only when the owner clicks &quot;Suggest replies&quot;. The text of
@@ -133,7 +147,9 @@ export default function PrivacyPage() {
           returns up to three short replies. Alex throws away any suggestion that contains a link, a web or email
           address, or a long number such as a phone number. As for drafting, Alex doesn&apos;t send its stored copy of
           the owner&apos;s signature, and it doesn&apos;t add the owner&apos;s quick-reply templates (a reply the
-          owner already sent, from a template or not, is part of the conversation).
+          owner already sent, from a template or not, is part of the conversation). As for drafting, when the owner asks
+          for suggestions to send as their assistant, the assistant&apos;s name, title and company name and how the
+          assistant refers to the owner are sent too.
         </li>
       </ul>
       <p>
@@ -165,7 +181,7 @@ export default function PrivacyPage() {
         <li>
           <strong>Disconnecting</strong> an account in Alex asks Gmail to stop its new-mail notifications, asks Google to
           revoke Alex&apos;s access, and deletes the stored tokens and all of that account&apos;s stored mail, AI results,
-          approval-queue items and signature copy. Tasks stay: a task created from that account&apos;s email loses its link to the conversation but keeps its
+          approval-queue items, signature copy and assistant settings. Tasks stay: a task created from that account&apos;s email loses its link to the conversation but keeps its
           title, which may be a copy of the email&apos;s subject. The owner can delete any task.
           <p className="mt-2">
             The activity log and the AI usage log stay, without the account link. They contain no message content. So

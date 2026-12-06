@@ -4,6 +4,7 @@ import { QUICK_REPLY_ERRORS } from "./quick-replies";
 import { proposeSuggestedReplyAction } from "./quick-reply-actions";
 import { SuggestButton } from "./suggest-button";
 import { SuggestionButton } from "./suggestion-button";
+import { SendAsRadio, type AssistantChoice, type SendAsValue } from "../../send-as-ui";
 
 /**
  * Suggested replies (QR2, plan B.6) on the thread page. "Suggest replies" makes one AI call (only on
@@ -19,6 +20,9 @@ export const SUGGESTED_REPLIES_HELP =
 export const SUGGEST_NOT_CONFIGURED = "Suggest replies: AI not configured.";
 export const SUGGEST_CAPPED = "Suggest replies: today's AI suggestion limit is reached. It resets at midnight UTC.";
 export const SUGGESTIONS_OUTDATED = "New messages arrived since these were suggested.";
+/** Send-as-assistant: the label of a set made for the assistant, and the note when the assistant went away. Fixed text. */
+export const SUGGESTIONS_FOR_ASSISTANT = "Suggested replies to send as your assistant.";
+export const SUGGESTIONS_ASSISTANT_GONE = "Your assistant is no longer available for this account, so these suggestions can't be used.";
 
 const SUGGESTION_TEXT_UNUSABLE = "That suggestion's text can't be sent. Use Reply instead. Nothing was saved.";
 
@@ -45,16 +49,32 @@ export const SUGGEST_ERRORS: Record<string, string> = {
   invalid_subject: QUICK_REPLY_ERRORS.invalid_subject!,
   invalid_body: SUGGESTION_TEXT_UNUSABLE,
   body_too_long: SUGGESTION_TEXT_UNUSABLE,
+  assistant_unavailable: "Sending as your assistant is turned off or no longer verified for this account. Nothing was saved. Ask for suggestions to send as yourself instead.",
+  sender_invalid: "That choice of sender couldn't be read. Reload the page and try again.",
 };
 
 export function suggestError(code: unknown): string | null {
   return typeof code === "string" && Object.hasOwn(SUGGEST_ERRORS, code) ? SUGGEST_ERRORS[code]! : null;
 }
 
-function SuggestForm({ threadId, label }: { threadId: string; label: string }) {
+function SuggestForm({
+  threadId,
+  label,
+  ownerAddress,
+  assistant,
+  sendAs = "me",
+}: {
+  threadId: string;
+  label: string;
+  ownerAddress?: string;
+  assistant?: Pick<AssistantChoice, "name" | "address"> | null;
+  /** The preselected sender: "Suggest again" keeps the sender of the current set (review N3). */
+  sendAs?: SendAsValue;
+}) {
   return (
-    <form action={suggestRepliesAction}>
+    <form action={suggestRepliesAction} className="space-y-2">
       <input type="hidden" name="threadId" value={threadId} />
+      {assistant && ownerAddress && <SendAsRadio ownerAddress={ownerAddress} assistant={assistant} value={sendAs} legend="Suggest replies to send as" />}
       <SuggestButton label={label} />
     </form>
   );
@@ -67,6 +87,8 @@ export function SuggestedReplies({
   configured,
   capped,
   error,
+  ownerAddress,
+  assistant,
 }: {
   threadId: string;
   /** The thread's newest visible message (the one a suggestion would answer now). */
@@ -75,11 +97,17 @@ export function SuggestedReplies({
   configured: boolean;
   capped: boolean;
   error?: string;
+  /** Send-as-assistant: the thread account's address and its available assistant (null: not available). */
+  ownerAddress?: string;
+  assistant?: Pick<AssistantChoice, "name" | "address"> | null;
 }) {
   const errorText = suggestError(error);
   const current = set && set.parentMessageId === parentMessageId ? set : null;
   const outdated = !!set && !current;
   const label = current ? "Suggest again" : "Suggest replies";
+  // Send-as-assistant: a set made for the assistant is usable only while the assistant is available.
+  const forAssistant = current?.sender === "assistant";
+  const usable = !!current && (!forAssistant || !!assistant);
   return (
     <section id="suggested-replies" className="space-y-3 rounded-lg border border-[var(--border)] p-4 text-sm">
       <h2 className="font-semibold">Suggested replies (AI)</h2>
@@ -89,7 +117,9 @@ export function SuggestedReplies({
         </p>
       )}
       <p className="text-[var(--muted)]">{SUGGESTED_REPLIES_HELP}</p>
-      {current && (
+      {current && forAssistant && <p className="font-medium">{SUGGESTIONS_FOR_ASSISTANT}</p>}
+      {current && !usable && <p className="rounded-md bg-[var(--warn-bg)] px-3 py-2">{SUGGESTIONS_ASSISTANT_GONE}</p>}
+      {current && usable && (
         <ul className="space-y-2">
           {current.suggestions.map((text, index) => (
             <li key={index} className="space-y-1 rounded-md border border-[var(--border)] p-3">
@@ -110,7 +140,7 @@ export function SuggestedReplies({
       ) : capped ? (
         <p className="text-[var(--muted)]">{SUGGEST_CAPPED}</p>
       ) : (
-        <SuggestForm threadId={threadId} label={label} />
+        <SuggestForm threadId={threadId} label={label} ownerAddress={ownerAddress} assistant={assistant} sendAs={forAssistant && assistant ? "assistant" : "me"} />
       )}
     </section>
   );

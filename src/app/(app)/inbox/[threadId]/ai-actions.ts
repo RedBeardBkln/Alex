@@ -14,6 +14,12 @@ import { requireActionUser } from "../../action-guard";
  */
 
 const uuid = z.uuid();
+/**
+ * Send-as-assistant: the owner's choice of sender (missing means "me"). The voice is built on the
+ * server. Passed on only when it is "assistant", so owner requests are exactly as before.
+ */
+const sendAs = z.enum(["me", "assistant"]).optional();
+const chosen = (v: "me" | "assistant" | undefined) => (v === "assistant" ? { sendAs: "assistant" as const } : {});
 
 /** The Inbox shows fixed text for this value only (src/app/(app)/inbox/page.tsx). */
 const ACCOUNT_DISCONNECTED_NOTICE = "/inbox?notice=account_disconnected";
@@ -30,10 +36,11 @@ export async function draftReplyAction(formData: FormData) {
       threadId: uuid,
       mode: z.enum(["reply", "all"]).default("reply"),
       instruction: z.string().max(4_000).default(""),
+      sendAs,
     })
-    .parse({ threadId: field(formData, "threadId"), mode: field(formData, "mode"), instruction: field(formData, "instruction") });
+    .parse({ threadId: field(formData, "threadId"), mode: field(formData, "mode"), instruction: field(formData, "instruction"), sendAs: field(formData, "sendAs") });
   const { draftReplyNow } = await import("@/lib/ai/runtime");
-  const result = await draftReplyNow({ userId: user.id, threadId: input.threadId, mode: input.mode, instruction: input.instruction || null });
+  const result = await draftReplyNow({ userId: user.id, threadId: input.threadId, mode: input.mode, instruction: input.instruction || null, ...chosen(input.sendAs) });
   // O2 (owner Q7): the thread page 404s once its account is disconnected, so both answers go to the
   // Inbox with a fixed notice (since O1, not_found also means the thread or its account is gone).
   if (!result.ok && (result.code === "account_disconnected" || result.code === "not_found")) redirect(ACCOUNT_DISCONNECTED_NOTICE);
@@ -63,8 +70,10 @@ export async function suggestRepliesAction(formData: FormData) {
   const thread = uuid.safeParse(field(formData, "threadId"));
   if (!thread.success) redirect("/inbox");
   const threadId = thread.data;
+  const sender = sendAs.safeParse(field(formData, "sendAs"));
+  if (!sender.success) redirect(`/inbox/${threadId}?sr_error=sender_invalid#suggested-replies`);
   const { suggestRepliesNow } = await import("@/lib/ai/runtime");
-  const result = await guardedWrite("suggestReplies", () => suggestRepliesNow({ userId: user.id, threadId }));
+  const result = await guardedWrite("suggestReplies", () => suggestRepliesNow({ userId: user.id, threadId, ...chosen(sender.data) }));
   // As for drafts: the thread page 404s once its account is disconnected or the thread is gone.
   if (!result.ok && (result.code === "account_disconnected" || result.code === "not_found")) redirect(ACCOUNT_DISCONNECTED_NOTICE);
   revalidatePath(`/inbox/${threadId}`);

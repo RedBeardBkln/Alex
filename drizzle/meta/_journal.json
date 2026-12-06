@@ -64,6 +64,13 @@
       "when": 1796235362734,
       "tag": "0008_reply_suggestions",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796410287456,
+      "tag": "0009_send_as_assistant",
+      "breakpoints": true
     }
   ]
 }

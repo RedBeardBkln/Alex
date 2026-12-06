@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { proposeNewMessageFormAction, type ComposeFormState } from "../queue/actions";
+import { ASSISTANT_UNAVAILABLE_TEXT, SendAsRadio, type AssistantChoice, type SendAsValue } from "../send-as-ui";
 import { COMPOSE_SIGNATURE_NOTE } from "../signature-ui";
 
 /**
@@ -25,9 +26,53 @@ export const COMPOSE_ERRORS: Record<string, string> = {
   body_too_long: "The message is too long (100,000 characters at most).",
   invalid_body: "The message contains a control character (such as NUL) that can't be sent.",
   empty_body: "Write a message.",
+  assistant_unavailable: ASSISTANT_UNAVAILABLE_TEXT,
 };
 
-export type ComposeAccount = { id: string; email: string; label: "personal" | "business"; active: boolean };
+export type ComposeAccount = {
+  id: string;
+  email: string;
+  label: "personal" | "business";
+  active: boolean;
+  /** Send-as-assistant: the account's available assistant, or null. */
+  assistant?: Pick<AssistantChoice, "name" | "address"> | null;
+};
+
+/**
+ * Send-as-assistant: the account radios plus, for an account whose assistant is available, the
+ * "Send as" choice. Inside the keyed form, so a refused save remounts it with the returned values.
+ */
+function AccountAndSender({ accounts, initialAccount, initialSender }: { accounts: ComposeAccount[]; initialAccount: string; initialSender: SendAsValue }) {
+  const [accountId, setAccountId] = useState(initialAccount);
+  const picked = accounts.find((a) => a.id === accountId && a.active) ?? null;
+  return (
+    <>
+      <fieldset>
+        <legend className="text-[var(--muted)]">From (choose the account to send from)</legend>
+        <ul className="mt-1 space-y-1">
+          {accounts.map((a) => (
+            <li key={a.id}>
+              <label className={`flex items-center gap-2 ${a.active ? "" : "text-[var(--muted)]"}`}>
+                <input
+                  type="radio"
+                  name="accountId"
+                  value={a.id}
+                  required
+                  disabled={!a.active}
+                  defaultChecked={a.active && initialAccount === a.id}
+                  onChange={() => setAccountId(a.id)}
+                />
+                <span className="font-medium">{a.email}</span> ({a.label === "business" ? "Business" : "Personal"})
+                {!a.active && <span>: reconnect first</span>}
+              </label>
+            </li>
+          ))}
+        </ul>
+      </fieldset>
+      {picked?.assistant && <SendAsRadio key={picked.id} ownerAddress={picked.email} assistant={picked.assistant} value={picked.id === initialAccount ? initialSender : "me"} />}
+    </>
+  );
+}
 
 export function ComposeForm({ accounts }: { accounts: ComposeAccount[] }) {
   const [state, action, pending] = useActionState<ComposeFormState, FormData>(proposeNewMessageFormAction, null);
@@ -47,20 +92,7 @@ export function ComposeForm({ accounts }: { accounts: ComposeAccount[] }) {
           )}
         </div>
       )}
-      <fieldset>
-        <legend className="text-[var(--muted)]">From (choose the account to send from)</legend>
-        <ul className="mt-1 space-y-1">
-          {accounts.map((a) => (
-            <li key={a.id}>
-              <label className={`flex items-center gap-2 ${a.active ? "" : "text-[var(--muted)]"}`}>
-                <input type="radio" name="accountId" value={a.id} required disabled={!a.active} defaultChecked={a.active && v.accountId === a.id} />
-                <span className="font-medium">{a.email}</span> ({a.label === "business" ? "Business" : "Personal"})
-                {!a.active && <span>: reconnect first</span>}
-              </label>
-            </li>
-          ))}
-        </ul>
-      </fieldset>
+      <AccountAndSender accounts={accounts} initialAccount={v.accountId} initialSender={state?.values.sendAs ?? "me"} />
       <label className="block">
         <span className="text-[var(--muted)]">To (one address per line)</span>
         <textarea name="to" rows={2} required defaultValue={v.to} className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--bg)] p-2 font-mono" />

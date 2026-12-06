@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { isValidAddress, MAX_RECIPIENTS } from "./addresses";
 import { isValidSubject, MAX_BODY_CHARS, MSG_ID_RE } from "@/lib/gmail/compose";
+import { ASSISTANT_NAME_MAX, displayNameOk } from "@/lib/assistant/identity";
 import { hasDisallowedControl, sliceOnCodePoint, stripDisallowedControls, wellFormed } from "./text";
 
 /** Longest quoted text included in a reply (owner Q7). */
@@ -37,11 +38,27 @@ export const emailSendPayload = z
       .strict()
       .nullable()
       .optional(),
+    /**
+     * Send-as-assistant (plan §4.3): present only for an email sent as the owner's assistant, with
+     * the alias address and display name snapshotted on the server from the stored identity (never
+     * from a form or model output). Absent means the owner, so owner items hash exactly as before.
+     * The assistant's signature is in `signature`. Covered by the hash.
+     */
+    sender: z
+      .object({
+        as: z.literal("assistant"),
+        address,
+        name: z.string().min(1).max(ASSISTANT_NAME_MAX).refine(displayNameOk, "invalid name"),
+      })
+      .strict()
+      .optional(),
   })
   .strict()
   .refine((p) => p.to.length + p.cc.length <= MAX_RECIPIENTS, "too many recipients");
 
 export type EmailSendPayload = z.infer<typeof emailSendPayload>;
+/** The `sender` key of an assistant item. */
+export type AssistantSender = NonNullable<EmailSendPayload["sender"]>;
 
 /**
  * The only definition of "new message" (Phase 2d, plan §4): an `email.send` payload whose

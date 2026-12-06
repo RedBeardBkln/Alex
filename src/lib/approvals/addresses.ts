@@ -126,11 +126,12 @@ export type ReplyDefaults = {
 
 /**
  * Default recipients (owner Q1). Reply: the parent's Reply-To if present, otherwise From. Reply
- * all: that, plus the parent's To and Cc. The sending account's own address is removed and
- * duplicates are dropped (case-insensitive). For a parent the owner sent, Reply goes to its To
- * (and Reply all adds its Cc), as Gmail does.
+ * all: that, plus the parent's To and Cc. The sending account's own addresses (its address and,
+ * send-as-assistant plan §4.7, its assistant alias) are removed and duplicates are dropped
+ * (case-insensitive). For a parent the owner sent, Reply goes to its To (and Reply all adds its
+ * Cc), as Gmail does.
  */
-export function replyDefaults(parent: ParentHeaders, ownAddress: string, mode: "reply" | "all"): ReplyDefaults {
+export function replyDefaults(parent: ParentHeaders, ownAddresses: string | readonly string[], mode: "reply" | "all"): ReplyDefaults {
   const from = extractAddresses(parent.fromHeader);
   const to = extractAddresses(parent.toHeader);
   const cc = extractAddresses(parent.ccHeader);
@@ -144,7 +145,7 @@ export function replyDefaults(parent: ParentHeaders, ownAddress: string, mode: "
     primary = replyTo.addresses.length > 0 || replyTo.unreadable > 0 ? replyTo : from;
     others = mode === "all" ? [to, cc] : [];
   }
-  const own = [ownAddress];
+  const own = typeof ownAddresses === "string" ? [ownAddresses] : [...ownAddresses];
   const toList = dedupe(primary.addresses, own);
   const ccList = dedupe(others.flatMap((e) => e.addresses), [...own, ...toList]);
   const unreadable = primary.unreadable + others.reduce((n, e) => n + e.unreadable, 0);

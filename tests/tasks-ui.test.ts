@@ -40,6 +40,8 @@ vi.mock("@/lib/signatures/store", async (orig) => ({ ...(await orig<object>()), 
 vi.mock("@/lib/approvals/service", async (orig) => ({ ...(await orig<object>()), countNeedingOwner: async () => 0 }));
 // QR1: the Settings page also lists the quick reply templates.
 vi.mock("@/lib/quick-replies/templates", async (orig) => ({ ...(await orig<object>()), listTemplates: async () => [] }));
+// Send-as-assistant: the Settings page reads the assistant identities.
+vi.mock("@/lib/assistant/store", async (orig) => ({ ...(await orig<object>()), identitiesByAccount: async () => new Map() }));
 vi.mock("@/lib/env", async (orig) => ({ ...(await orig<object>()), env: () => ({ GOOGLE_OAUTH_TESTING_MODE: true, APP_URL: "https://alex.example.com/" }) }));
 vi.mock("@/lib/tasks/service", async (orig) => {
   const real = await orig<typeof import("@/lib/tasks/service")>();

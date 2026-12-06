@@ -17,6 +17,8 @@ export type SuggestionSet = {
   /** The message the suggestions answer: shown and usable only while it is the thread's newest visible message. */
   parentMessageId: string;
   suggestions: string[];
+  /** Send-as-assistant: who the set was written for; a click sends as this sender. Absent means "me". */
+  sender?: "me" | "assistant";
   createdAt: Date;
 };
 
@@ -27,16 +29,19 @@ const columns = {
   threadId: replySuggestions.threadId,
   parentMessageId: replySuggestions.parentMessageId,
   suggestions: replySuggestions.suggestions,
+  sender: replySuggestions.sender,
   createdAt: replySuggestions.createdAt,
 };
 
-function toSet(row: { id: string; threadId: string; parentMessageId: string; suggestions: unknown; createdAt: Date } | undefined): SuggestionSet | null {
+function toSet(row: { id: string; threadId: string; parentMessageId: string; suggestions: unknown; sender: string; createdAt: Date } | undefined): SuggestionSet | null {
   if (!row) return null;
   const parsed = storedShape.safeParse(row.suggestions);
   if (!parsed.success) return null;
   const suggestions = usableSuggestions(parsed.data);
   if (suggestions.length === 0) return null;
-  return { id: row.id, threadId: row.threadId, parentMessageId: row.parentMessageId, suggestions, createdAt: row.createdAt };
+  // Anything but "assistant" (the CHECK allows only me/assistant) reads as the owner.
+  const sender = row.sender === "assistant" ? "assistant" : "me";
+  return { id: row.id, threadId: row.threadId, parentMessageId: row.parentMessageId, suggestions, sender, createdAt: row.createdAt };
 }
 
 /** The thread's latest set (there is at most one per thread), or null. */

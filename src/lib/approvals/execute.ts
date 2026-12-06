@@ -2,6 +2,9 @@ import { and, eq } from "drizzle-orm";
 import type { z } from "zod";
 import type { Executor } from "@/db";
 import { approvalItems, connectedAccounts, mailThreads, type ApprovalItem, type ConnectedAccount } from "@/db/schema";
+import type { AliasCheck } from "@/lib/assistant/check";
+import { recordAliasCheck } from "@/lib/assistant/service";
+import { assistantFor, matchesSender } from "@/lib/assistant/store";
 import { buildMessage, ComposeError, toRaw } from "@/lib/gmail/compose";
 import type { SendOutcome } from "@/lib/gmail/send";
 import { contentHash, emailSendPayload, outgoingBody } from "./payload";
@@ -22,6 +25,12 @@ export type ExecutorDeps = {
   db: Executor;
   /** Sends through Gmail messages.send (src/lib/gmail/send.ts); tests pass a fake. */
   send: Sender;
+  /**
+   * Send-as-assistant (owner Q3 a): the live check of the alias right before an assistant send
+   * (production: liveAliasCheck, one settings.sendAs.get; tests pass a fake). Without it an
+   * assistant item fails closed (sender_check_failed) and nothing is sent.
+   */
+  checkSendAs?: (account: ConnectedAccount, alias: string) => Promise<AliasCheck>;
   now?: () => Date;
 };
 
@@ -59,11 +68,17 @@ async function executeEmailSend(deps: ExecutorDeps, item: ApprovalItem): Promise
   }
 
   const p = parsed.data;
+  if (p.sender) {
+    const refused = await assistantSendRefused(deps, item, account, p.sender.address);
+    if (refused) return refused;
+  }
   let raw: string;
   try {
     raw = toRaw(
       buildMessage({
-        from: account.email,
+        // Send-as-assistant: the alias and the assistant's name from the approved snapshot only.
+        from: p.sender ? p.sender.address : account.email,
+        fromName: p.sender ? p.sender.name : null,
         to: p.to,
         cc: p.cc,
         subject: p.subject,
@@ -78,6 +93,33 @@ async function executeEmailSend(deps: ExecutorDeps, item: ApprovalItem): Promise
     return { kind: "failed", code: err instanceof ComposeError ? `compose_${err.code}` : "compose", status: null };
   }
   return deps.send(account, { raw, threadId: p.threading?.gmailThreadId ?? null });
+}
+
+/**
+ * Send-as-assistant (plan §4.4): before any send of an assistant item. (1) The database: the
+ * account's assistant must be available and still on the payload's alias, else `sender_unavailable`.
+ * (2) Gmail, live (owner Q3 a): only `verified` continues. A definite negative records the new state
+ * (which turns the assistant off) and gives `sender_unavailable`; a failed request (or no checker)
+ * gives `sender_check_failed` and changes nothing. All of these are definite "not sent" outcomes,
+ * returned before the one send request. Returns null when the send may go ahead.
+ */
+async function assistantSendRefused(deps: ExecutorDeps, item: ApprovalItem, account: ConnectedAccount, alias: string): Promise<ExecutionOutcome | null> {
+  if (!matchesSender(await assistantFor(deps.db, item.userId, account.id), alias)) return { kind: "failed", code: "sender_unavailable", status: null };
+  let check: AliasCheck;
+  try {
+    check = deps.checkSendAs ? await deps.checkSendAs(account, alias) : { ok: false, code: "no_checker" };
+  } catch {
+    check = { ok: false, code: "error" };
+  }
+  if (!check.ok) return { kind: "failed", code: "sender_check_failed", status: null };
+  if (check.state === "verified") return null;
+  try {
+    await recordAliasCheck(deps.db, { userId: item.userId, accountId: account.id, alias, check, now: (deps.now ?? (() => new Date()))() });
+  } catch (err) {
+    // The item still fails as not sent; the identity is re-checked at the next save, check or send.
+    console.error("assistant check record failed", { accountId: account.id, error: err instanceof Error ? err.name : "unknown" });
+  }
+  return { kind: "failed", code: "sender_unavailable", status: null };
 }
 
 /**

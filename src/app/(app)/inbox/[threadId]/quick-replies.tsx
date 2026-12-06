@@ -3,6 +3,7 @@ import type { TemplateRow } from "@/lib/quick-replies/templates";
 import { previewText } from "@/lib/quick-replies/view";
 import { QuickReplyButton } from "./quick-reply-button";
 import { proposeTemplateReplyAction } from "./quick-reply-actions";
+import { ASSISTANT_UNAVAILABLE_TEXT } from "../../send-as-ui";
 
 /**
  * Quick replies (QR1, plan A.6) on the thread page: one button per template. A click saves a
@@ -25,6 +26,8 @@ export const QUICK_REPLY_ERRORS: Record<string, string> = {
   invalid_subject: "The subject of this conversation can't be used in a reply. Use Reply instead. Nothing was saved.",
   invalid_body: "That quick reply's text can't be sent. Edit it in Settings. Nothing was saved.",
   body_too_long: "That quick reply's text is too long. Edit it in Settings. Nothing was saved.",
+  // Send-as-assistant: quick replies always send as you (owner Q5 a), so this shouldn't occur; mapped for completeness.
+  assistant_unavailable: ASSISTANT_UNAVAILABLE_TEXT,
 };
 
 export function quickReplyError(code: unknown): string | null {
