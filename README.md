@@ -21,6 +21,7 @@ Alex is a personal executive assistant. It connects several Google accounts (per
 | QR1 | Quick replies: short reply templates you write in Settings; one click on a conversation saves a reply (with your signature and the quote) for your approval ([SETUP §16](docs/SETUP.md)) | Done |
 | QR2 | Suggested replies: on a conversation, "Suggest replies" asks Haiku 5.5 for up to 3 short replies (no links, addresses or long numbers); one click saves the one you pick for your approval ([SETUP §17](docs/SETUP.md)) | Done |
 | Send as assistant | On an account where you turn it on, every reply, AI draft, suggestion and new email can be sent as your assistant (a Gmail "Send mail as" alias, checked with Gmail before every send) with the assistant's own signature, and AI text in the assistant's voice; quick replies stay yours ([SETUP §18](docs/SETUP.md)) | Done |
+| Dismiss and Archive | On the Inbox and on a conversation: Dismiss hides it in Alex only; Archive also archives it in Gmail (your click is the approval; audited; Undo puts it back). A new incoming message brings either back, and a Dismissed tab lists both with Restore ([SETUP §19](docs/SETUP.md)) | Done |
 | H2 | AI and approval hardening, and older nits | Planned |
 | C1 | Calendar, read side (formerly Phase 3): free/busy across accounts, agenda, pending invites, finding slots, proposing times in a reply | Planned |
 | C2 | Calendar, write side: creating events with invites and answering invites, only through the approval queue | Planned |

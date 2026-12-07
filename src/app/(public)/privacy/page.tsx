@@ -51,13 +51,18 @@ export default function PrivacyPage() {
               just before sending each email from it;
             </li>
             <li>
-              sends an email <strong>only after the owner approves it</strong> in Alex&apos;s approval queue.
+              sends an email <strong>only after the owner approves it</strong> in Alex&apos;s approval queue;
+            </li>
+            <li>
+              archives a conversation in Gmail (takes it out of the Inbox) <strong>only when the owner clicks
+              Archive</strong> on it in Alex, and puts it back in the Inbox only when the owner clicks Undo or Restore.
             </li>
           </ul>
           <p className="mt-2">
             Alex doesn&apos;t store drafts, spam or trash that it sees arrive, doesn&apos;t download attachment files (it
-            keeps only their names, types and sizes), and doesn&apos;t change labels, archive, delete or mark anything as
-            read in Gmail.
+            keeps only their names, types and sizes), and doesn&apos;t delete anything or mark anything as read in Gmail.
+            Archiving and Undo or Restore, as above, are the only changes it makes to labels. &quot;Dismiss&quot; only
+            hides a conversation in Alex and changes nothing in Gmail.
           </p>
         </li>
         <li>
@@ -92,6 +97,11 @@ export default function PrivacyPage() {
         <li>
           the email it reads: headers (sender, recipients, subject, date), the text and HTML of the message, a cleaned-up
           copy for safe display, Gmail&apos;s labels, and attachment names, types and sizes;
+        </li>
+        <li>
+          for each conversation the owner dismisses or archives in Alex: which of the two, when, and, for an archived
+          conversation, the Gmail IDs of the messages Alex took out of the Inbox (so that Undo puts back exactly
+          those);
         </li>
         <li>
           AI results: each message&apos;s category and a summary of up to 200 characters, and the latest suggested
@@ -166,7 +176,7 @@ export default function PrivacyPage() {
       <p>Alex doesn&apos;t sell data, show ads or share data with advertisers or data brokers. Data leaves Alex only:</p>
       <ul className={list}>
         <li>to the services that run it: Vercel (hosting), Neon (database) and Anthropic (the AI features above);</li>
-        <li>to Google, to send an email the owner approved;</li>
+        <li>to Google, to send an email the owner approved, or to archive a conversation or put it back in the Inbox when the owner clicks Archive, Undo or Restore;</li>
         <li>where the law requires it.</li>
       </ul>
       <p>No person other than the owner reads your messages in Alex.</p>
@@ -181,7 +191,7 @@ export default function PrivacyPage() {
         <li>
           <strong>Disconnecting</strong> an account in Alex asks Gmail to stop its new-mail notifications, asks Google to
           revoke Alex&apos;s access, and deletes the stored tokens and all of that account&apos;s stored mail, AI results,
-          approval-queue items, signature copy and assistant settings. Tasks stay: a task created from that account&apos;s email loses its link to the conversation but keeps its
+          approval-queue items, signature copy, assistant settings and dismiss/archive records. Tasks stay: a task created from that account&apos;s email loses its link to the conversation but keeps its
           title, which may be a copy of the email&apos;s subject. The owner can delete any task.
           <p className="mt-2">
             The activity log and the AI usage log stay, without the account link. They contain no message content. So

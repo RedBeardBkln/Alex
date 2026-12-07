@@ -30,8 +30,9 @@ describe("AI code can only propose (AC2)", () => {
     expect(ai.filter((s) => /\bproposeAiReply\(/.test(s.text)).map((s) => s.file)).toEqual(["lib/ai/draft.ts"]);
   });
 
+  // inbox-dismiss-archive (plan §10.3): nor the owner's Archive path (the Gmail label change and its orchestrator).
   it("no AI code calls Gmail send or any Gmail API", () => {
-    for (const s of ai) expect(s.text, s.file).not.toMatch(/messages\/send|gmail\/send|sendRawMessage|gmail\.googleapis\.com|gmail\/client/);
+    for (const s of ai) expect(s.text, s.file).not.toMatch(/messages\/send|gmail\/send|sendRawMessage|gmail\.googleapis\.com|gmail\/client|gmail\/archive|inbox\/archive|modifyInboxLabel|archiveThread|unarchiveThread/);
   });
 
   it("only proposeAiReply creates source:ai items", () => {

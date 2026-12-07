@@ -6,6 +6,7 @@ import { replyContext, replyFormDefaults } from "@/lib/approvals/service";
 import { getThreadView, latestThreadTriage, type ThreadView } from "@/lib/gmail/store";
 import { currentSignature } from "@/lib/signatures/store";
 import { assistantFor } from "@/lib/assistant/store";
+import { threadDismissalState } from "@/lib/inbox/dismissals";
 import { listTemplates } from "@/lib/quick-replies/templates";
 import { latestSuggestions } from "@/lib/quick-replies/suggestions";
 import { quickReplyParentId } from "@/lib/quick-replies/view";
@@ -22,6 +23,8 @@ import { effectiveZone } from "@/lib/tasks/time";
 import { subjectPrefill, taskErrorMessage } from "@/lib/tasks/validate";
 import { createTaskFromThreadAction } from "../../tasks/actions";
 import { EMPTY_TASK_FIELDS, TaskFields } from "../../tasks/task-fields";
+import { DISMISS_NOTICES } from "../dismiss-notices";
+import { DismissArchiveButtons, RestoreButton } from "../thread-buttons";
 
 export const dynamic = "force-dynamic";
 /** The AI actions run from this page: an Opus draft with a 90 s timeout (plan §7), suggested replies with 30 s (QR2). */
@@ -41,11 +44,11 @@ export default async function ThreadPage({
   searchParams,
 }: {
   params: Promise<{ threadId: string }>;
-  searchParams: Promise<{ remote?: string; reply?: string; error?: string; ai_error?: string; ai_triage?: string; task?: string; task_error?: string; qr_error?: string; sr_error?: string }>;
+  searchParams: Promise<{ remote?: string; reply?: string; error?: string; ai_error?: string; ai_triage?: string; task?: string; task_error?: string; qr_error?: string; sr_error?: string; notice?: string }>;
 }) {
   const user = await requireUser();
   const { threadId } = await params;
-  const { remote, reply, error, ai_error: aiError, ai_triage: aiTriage, task, task_error: taskError, qr_error: qrError, sr_error: srError } = await searchParams;
+  const { remote, reply, error, ai_error: aiError, ai_triage: aiTriage, task, task_error: taskError, qr_error: qrError, sr_error: srError, notice: noticeKey } = await searchParams;
   if (!z.uuid().safeParse(threadId).success) notFound();
   const view = await getThreadView(db(), user.id, threadId);
   if (!view) notFound();
@@ -61,7 +64,7 @@ export default async function ThreadPage({
   const taskErrorText = taskMode && typeof taskError === "string" ? taskErrorMessage(taskError, zone) : null;
   // QR1: quick replies answer the newest visible message, the one replyContext picks by default.
   const qrParentId = quickReplyParentId(visible);
-  const [triage, draftCap, signature, templates, suggestionSet, suggestCap, available] = await Promise.all([
+  const [triage, draftCap, signature, templates, suggestionSet, suggestCap, available, dismissal] = await Promise.all([
     latestThreadTriage(db(), user.id, threadId),
     configured ? capState(db(), user.id, "draft", new Date()) : Promise.resolve({ capped: false as const }),
     // Phase email-signatures: the reply form's preview of the account's stored signature.
@@ -72,7 +75,12 @@ export default async function ThreadPage({
     qrParentId && configured ? capState(db(), user.id, "suggest", new Date()) : Promise.resolve({ capped: false as const }),
     // Send-as-assistant: the "Send as" choice is offered only when the account's assistant is available.
     assistantFor(db(), user.id, view.account.id),
+    // inbox-dismiss-archive: whether the conversation is under Dismissed (Restore) or in the Inbox (Dismiss, Archive).
+    threadDismissalState(db(), user.id, threadId),
   ]);
+  // Fixed text for an allowlisted key only; the parameter is never echoed.
+  const notice = typeof noticeKey === "string" && Object.hasOwn(DISMISS_NOTICES, noticeKey) ? DISMISS_NOTICES[noticeKey] : null;
+  const seen = view.thread.lastMessageAt.toISOString();
   const assistant = available ? { name: available.displayName, address: available.aliasAddress, signatureText: available.signature } : null;
 
   return (
@@ -82,9 +90,14 @@ export default async function ThreadPage({
           ← Inbox
         </Link>
       </p>
+      {notice && (
+        <p role="status" className="rounded-md bg-[var(--warn-bg)] px-3 py-2 text-sm">
+          {notice}
+        </p>
+      )}
       <section>
         <h1 className="text-xl font-semibold">{view.thread.subject || "(no subject)"}</h1>
-        <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--muted)]">
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--muted)]">
           <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-xs">
             {view.account.label === "business" ? "Business" : "Personal"}
           </span>
@@ -92,7 +105,10 @@ export default async function ThreadPage({
           {!view.thread.inInbox && (
             <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-xs">Archived in Gmail</span>
           )}
-        </p>
+          {dismissal === "dismissed" && <span className="rounded-full bg-[var(--warn-bg)] px-2 py-0.5 text-xs">Dismissed in Alex</span>}
+          {dismissal === "none" && view.thread.inInbox && <DismissArchiveButtons threadId={view.thread.id} seen={seen} from="thread" />}
+          {dismissal !== "none" && <RestoreButton threadId={view.thread.id} from="thread" archived={dismissal === "archived"} />}
+        </div>
         {hidden > 0 && (
           <p className="mt-2 text-sm text-[var(--muted)]">
             {hidden === 1 ? "1 message in Trash or Spam is hidden." : `${hidden} messages in Trash or Spam are hidden.`}

@@ -106,7 +106,8 @@ describe("Q5 login footer and Q6 Accounts notice", () => {
     }
     const notice =
       // Phase email-signatures (owner Round 2, Q-A): the notice now names the Gmail signature read (plan 9.3).
-      "Connecting a Google account lets Alex read its mail (the last 30 days, then new mail) and its Gmail signature, store them here, send the mail to Anthropic's Claude for sorting and for drafts and suggested replies you ask for, and send emails only after you approve them. It also requests Calendar and Drive access; today Calendar is used only to test the connection, and Drive isn't used. See the privacy policy.";
+      // inbox-dismiss-archive (plan v1.1 A.3, owner Q7 a): it also names the owner's Archive button.
+      "Connecting a Google account lets Alex read its mail (the last 30 days, then new mail) and its Gmail signature, store them here, send the mail to Anthropic's Claude for sorting and for drafts and suggested replies you ask for, send emails only after you approve them, and archive a conversation in Gmail only when you click Archive. It also requests Calendar and Drive access; today Calendar is used only to test the connection, and Drive isn't used. See the privacy policy.";
     const start = html.indexOf("<p", html.indexOf("Nothing is sent without your approval.") + 1);
     const p = html.slice(start, html.indexOf("</p>", start) + 4);
     expect(textOf(p)).toBe(notice);

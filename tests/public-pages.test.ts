@@ -246,7 +246,7 @@ describe("public pages render static content with no session or database", () =>
     expect(t).toContain(
       "along with any instruction the owner types. Alex doesn't send its stored copy of the owner's signature; a signature that is part of a message in the conversation (including emails Alex sent) is sent as part of that text.",
     );
-    expect(t).toContain("and all of that account's stored mail, AI results, approval-queue items, signature copy and assistant settings. Tasks stay:");
+    expect(t).toContain("and all of that account's stored mail, AI results, approval-queue items, signature copy, assistant settings and dismiss/archive records. Tasks stay:");
   });
 
   it("/privacy has the owner-approved quick-reply templates bullet (quick-replies QR1, A.9, Round 2)", () => {
@@ -291,6 +291,32 @@ describe("public pages render static content with no session or database", () =>
       "Alex adds the signature set in Gmail to each one, as plain text. On an account where the owner has set up an assistant address, the owner can instead send an email as their assistant, with the assistant's own signature, which the owner writes in Alex.",
     );
     // The /terms page is unchanged (§10.2).
+    expect(text.terms).toContain("Alex never sends anything by itself");
+  });
+
+  it("/privacy and /about have the owner-approved Dismiss and Archive text (inbox-dismiss-archive plan §11 / v1.1 A.3, owner Q7 a)", () => {
+    const t = text.privacy!;
+    // Applied on 2026-12-06, the same day as send-as-assistant, so the date is unchanged.
+    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    expect(t).toContain("sends an email only after the owner approves it in Alex's approval queue;");
+    expect(t).toContain(
+      "archives a conversation in Gmail (takes it out of the Inbox) only when the owner clicks Archive on it in Alex, and puts it back in the Inbox only when the owner clicks Undo or Restore.",
+    );
+    expect(t).toContain(
+      "keeps only their names, types and sizes), and doesn't delete anything or mark anything as read in Gmail. Archiving and Undo or Restore, as above, are the only changes it makes to labels. \"Dismiss\" only hides a conversation in Alex and changes nothing in Gmail.",
+    );
+    expect(t).not.toContain("doesn't change labels, archive, delete or mark anything as read in Gmail");
+    expect(t).toContain(
+      "for each conversation the owner dismisses or archives in Alex: which of the two, when, and, for an archived conversation, the Gmail IDs of the messages Alex took out of the Inbox (so that Undo puts back exactly those);",
+    );
+    expect(t).toContain(
+      "to Google, to send an email the owner approved, or to archive a conversation or put it back in the Inbox when the owner clicks Archive, Undo or Restore;",
+    );
+    // The retention sentence about archiving stays true and unchanged.
+    expect(t).toContain("Moving a message to Trash or archiving it doesn't remove it from Alex.");
+    expect(text.about).toContain(
+      "Each message stays tied to the account that received it. The owner can dismiss a conversation, which hides it in Alex only, or archive it, which also archives it in Gmail; both can be undone, and a new message brings the conversation back.",
+    );
     expect(text.terms).toContain("Alex never sends anything by itself");
   });
 

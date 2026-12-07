@@ -8,6 +8,8 @@ Commands: `npm run typecheck`, `npm test`, `npm run build`, `npm run db:generate
 
 **Draft, then approve.** Alex never sends an email, creates or accepts an invite, or posts anywhere without the owner's explicit approval in the approval queue. Tools that write or send only create approval items; only an approved item executes. Every proposal, approval, rejection, execution and failure is recorded in `audit_log`. No change may add a path around this.
 
+Exception (owner-approved 2026-12-04): the owner's own Archive, Undo and Restore clicks in the Inbox move a conversation out of or back into the Gmail Inbox directly, with no approval item. Only that owner-click path may change Gmail labels, and no AI or automated path may reach it.
+
 **Working preferences.**
 - Ask clarifying questions before giving detailed answers or making significant decisions.
 - Never fabricate data, facts or opinions. If something can't be verified, say so plainly.

@@ -270,6 +270,9 @@ describe("lock order: every audited transition locks the account first (AC-DL-1,
     expect(firstStatements(src("lib", "ai", "suggest.ts")).map((x) => locksFirst(x.first))).toEqual([true]);
     // Send-as-assistant (plan §4.2, AC16): save, record a check, turn off and remove each lock the account first.
     expect(firstStatements(src("lib", "assistant", "service.ts")).map((x) => locksFirst(x.first))).toEqual([true, true, true, true]);
+    // inbox-dismiss-archive (plan §4.3): dismiss, restore a dismissed row, remove an archived row, and
+    // record an archive or unarchive each lock the thread's account first.
+    expect(firstStatements(src("lib", "inbox", "dismissals.ts")).map((x) => locksFirst(x.first))).toEqual([true, true, true, true, true]);
     // Any new transaction in src must be added to these lists deliberately.
     const counts: Record<string, number> = {};
     const walk = (dir: string) => {
@@ -283,7 +286,7 @@ describe("lock order: every audited transition locks the account first (AC-DL-1,
       }
     };
     walk(path.resolve(import.meta.dirname, "..", "src"));
-    expect(counts).toEqual({ "lib/approvals/service.ts": 9, "lib/gmail/store.ts": 3, "lib/gmail/sync.ts": 1, "lib/ai-ledger/ledger.ts": 2, "lib/db-locks.ts": 1, "lib/ai/triage.ts": 2, "lib/tasks/service.ts": 4, "lib/settings.ts": 1, "lib/signatures/refresh.ts": 1, "lib/quick-replies/templates.ts": 4, "lib/ai/suggest.ts": 1, "lib/assistant/service.ts": 4 });
+    expect(counts).toEqual({ "lib/approvals/service.ts": 9, "lib/gmail/store.ts": 3, "lib/gmail/sync.ts": 1, "lib/ai-ledger/ledger.ts": 2, "lib/db-locks.ts": 1, "lib/ai/triage.ts": 2, "lib/tasks/service.ts": 4, "lib/settings.ts": 1, "lib/signatures/refresh.ts": 1, "lib/quick-replies/templates.ts": 4, "lib/ai/suggest.ts": 1, "lib/assistant/service.ts": 4, "lib/inbox/dismissals.ts": 5 });
   });
 
   it("the lock helper takes FOR KEY SHARE on the account row", () => {

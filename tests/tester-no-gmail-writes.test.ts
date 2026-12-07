@@ -209,34 +209,52 @@ function serverActionApprovalProblems(list: { file: string; text: string }[]): s
   return problems;
 }
 
-describe("no Gmail write paths (AC 15, narrowed for 2b's one approved send)", () => {
-  it("no modify, batchModify, trash, untrash, delete, import, insert, drafts, labels or threads endpoints anywhere", () => {
-    const forbidden = [
-      /batchModify/i,
-      /batchDelete/i,
-      /\/modify\b/,
-      /\/trash\b/,
-      /\/untrash\b/,
-      /\/drafts\b/,
-      /\/labels\b/,
-      /\/threads\b/,
-      /messages\/import/i,
-      // Phase email-signatures: the `/settings/` ban moved to the narrower settings rule at the end of this file.
-      /method:\s*["']DELETE["']/,
-      /method:\s*["']PUT["']/,
-      /method:\s*["']PATCH["']/,
-    ];
-    const hits: string[] = [];
-    for (const { file, text } of sources) {
-      for (const re of forbidden) if (re.test(code(text))) hits.push(`${file}: ${re}`);
-    }
-    expect(hits).toEqual([]);
+/**
+ * Gmail write endpoints that stay banned everywhere in src. inbox-dismiss-archive (coder, per the
+ * approved plan §10.3): `/batchModify/i` moved from this list to the narrow labelChangeProblems
+ * rule at the end of this file, which allows exactly one owner-initiated INBOX label change.
+ */
+function forbiddenEndpointHits(list: { file: string; text: string }[]): string[] {
+  const forbidden = [
+    /batchDelete/i,
+    /\/modify\b/,
+    /\/trash\b/,
+    /\/untrash\b/,
+    /\/drafts\b/,
+    /\/labels\b/,
+    /\/threads\b/,
+    /messages\/import/i,
+    // Phase email-signatures: the `/settings/` ban moved to the narrower settings rule at the end of this file.
+    /method:\s*["']DELETE["']/,
+    /method:\s*["']PUT["']/,
+    /method:\s*["']PATCH["']/,
+  ];
+  const hits: string[] = [];
+  for (const { file, text } of list) {
+    for (const re of forbidden) if (re.test(code(text))) hits.push(`${file}: ${re}`);
+  }
+  return hits;
+}
+
+describe("no Gmail write paths (AC 15, narrowed for 2b's one approved send and the owner's Archive)", () => {
+  it("no modify, trash, untrash, delete, import, insert, drafts, labels or threads endpoints anywhere (batchModify: see the label-change rule)", () => {
+    expect(forbiddenEndpointHits(sources)).toEqual([]);
   });
 
-  it("the only POSTs to Gmail are users.watch and users.stop", () => {
+  // inbox-dismiss-archive (plan §10.3): in the client the only POSTs are users.watch and users.stop.
+  // The two POSTs to Gmail outside the client are lib/gmail/send.ts (the approved send) and
+  // lib/gmail/archive.ts (the owner's Archive/Undo/Restore label change), one googleRequest each.
+  it("the only POSTs to Gmail are users.watch and users.stop in the client, plus one each in send.ts and archive.ts", () => {
     const client = sources.find((s) => s.file === "lib/gmail/client.ts")!;
     const posts = [...code(client.text).matchAll(/call\("([^"]+)",[^\n]*method: "POST"/g)].map((m) => m[1]);
     expect(posts.sort()).toEqual(["stop", "watch"]);
+    for (const f of ["lib/gmail/send.ts", "lib/gmail/archive.ts"]) {
+      const c = code(sources.find((s) => s.file === f)!.text);
+      expect(c.match(/googleRequest\(/g), f).toHaveLength(1);
+      expect(c.match(/googleRequest\([^\n]*method: "POST"/g), f).toHaveLength(1);
+    }
+    const postFiles = sources.filter((s) => /googleRequest\([^\n]*method: "POST"/.test(code(s.text))).map((s) => s.file).sort();
+    expect(postFiles).toEqual(["lib/gmail/archive.ts", "lib/gmail/send.ts"]);
     // No other module talks to gmail.googleapis.com except the Phase 1 read-only profile check.
     const direct = sources.filter((s) => /gmail\.googleapis\.com/.test(code(s.text))).map((s) => s.file).sort();
     expect(direct).toEqual(["lib/gmail/client.ts", "lib/google-api.ts"]);
@@ -291,5 +309,163 @@ describe("Gmail settings: one read, no writes (phase email-signatures)", () => {
     }
     expect(settingsProblems([...sources, { file: "lib/other.ts", text: 'const u = "/settings/filters";' }]).length).toBeGreaterThan(0);
     expect(settingsProblems([{ file: client.file, text: `${client.text}\nconst x = "/settings/filters";` }]).length).toBeGreaterThan(0);
+  });
+});
+
+// inbox-dismiss-archive (coder, per the approved plan §10.3): the global `/batchModify/i` ban is
+// replaced by this narrow rule. Exactly one Gmail label change in src: users.messages.batchModify in
+// lib/gmail/archive.ts, adding or removing INBOX only, reached only through lib/inbox/archive.ts from
+// the three owner Server Actions in app/(app)/inbox/actions.ts, each guarded first.
+const GMAIL_ARCHIVE = "lib/gmail/archive.ts";
+const INBOX_ARCHIVE = "lib/inbox/archive.ts";
+const INBOX_ACTIONS = "app/(app)/inbox/actions.ts";
+const INBOX_ACTION_NAMES = ["archiveThreadAction", "dismissThreadAction", "restoreThreadAction"];
+/** Gmail system label ids (and the CATEGORY_ prefix) that must never appear in the label-change module. */
+const OTHER_LABELS = /TRASH|SPAM|UNREAD|STARRED|IMPORTANT|CATEGORY_|SENT|DRAFT|CHAT/;
+const callsFn = (text: string, name: string) => new RegExp(`(^|[^A-Za-z0-9_$])${name}\\(`).test(text);
+
+/** Every module specifier a file names (static, side-effect, re-export and dynamic imports). */
+function specifiers(text: string): string[] {
+  const c = code(text);
+  return [
+    ...[...c.matchAll(/(?:import|export)\s[^;]*?from\s*["']([^"']+)["']/g)].map((m) => m[1]!),
+    ...[...c.matchAll(/import\s*["']([^"']+)["']/g)].map((m) => m[1]!),
+    ...[...c.matchAll(/import\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]!),
+  ];
+}
+/** Does `file` name the module `target` ("gmail/archive" or "inbox/archive"), by alias, relative path or text? */
+function namesModule(file: string, text: string, target: "gmail/archive" | "inbox/archive"): boolean {
+  if (code(text).includes(target)) return true;
+  const dir = target.split("/")[0]!;
+  // `./archive` from a sibling, or `../<dir>/archive` (contains the target text, so caught above).
+  return file.startsWith(`lib/${dir}/`) && specifiers(text).some((s) => /^\.\/archive(\.ts)?$/.test(s));
+}
+
+function labelChangeProblems(list: { file: string; text: string }[]): string[] {
+  const problems: string[] = [];
+  // 1. batchModify: one file, once, on the line building the POST to messages/batchModify.
+  const withBatch = list.filter((s) => /batchModify/i.test(code(s.text)));
+  if (withBatch.map((s) => s.file).join(",") !== GMAIL_ARCHIVE) problems.push(`batchModify files: ${withBatch.map((s) => s.file).join(",")}`);
+  for (const s of withBatch) {
+    const c = code(s.text);
+    const hits = c.match(/batchModify/gi) ?? [];
+    if (hits.length !== 1) problems.push(`${s.file}: ${hits.length} batchModify`);
+    const line = c.split("\n").find((l) => /batchModify/i.test(l)) ?? "";
+    if (!line.includes("googleRequest(`${GMAIL_BASE}/messages/batchModify`, token, { method: \"POST\"")) problems.push(`${s.file}: not the batchModify POST: ${line.trim()}`);
+  }
+  // 2. Label fields only in the label-change module, once each, and only INBOX in it.
+  for (const field of ["addLabelIds", "removeLabelIds"]) {
+    const files = list.filter((s) => code(s.text).includes(field));
+    if (files.map((s) => s.file).join(",") !== GMAIL_ARCHIVE) problems.push(`${field} files: ${files.map((s) => s.file).join(",")}`);
+    for (const s of files) {
+      const n = code(s.text).split(field).length - 1;
+      if (n !== 1) problems.push(`${s.file}: ${field} ${n} times`);
+      if (!code(s.text).includes(`${field}: [INBOX]`)) problems.push(`${s.file}: ${field} isn't [INBOX]`);
+    }
+  }
+  const gm = list.find((s) => s.file === GMAIL_ARCHIVE);
+  if (!gm) problems.push(`${GMAIL_ARCHIVE} missing`);
+  else {
+    const c = code(gm.text);
+    const literals = [...c.matchAll(/["'`]([A-Z][A-Z0-9_]*)["'`]/g)].map((m) => m[1]!);
+    const off = literals.filter((l) => l !== "INBOX" && l !== "POST");
+    if (off.length > 0) problems.push(`${GMAIL_ARCHIVE}: other uppercase literals ${off.join(",")}`);
+    if (literals.filter((l) => l === "INBOX").length !== 1) problems.push(`${GMAIL_ARCHIVE}: INBOX literal not exactly once`);
+    if (OTHER_LABELS.test(c)) problems.push(`${GMAIL_ARCHIVE}: names another label`);
+  }
+  // 3. gmail/archive is reached only from lib/inbox/archive.ts; modifyInboxLabel is named only there and in its definition.
+  for (const s of list) {
+    if (s.file === GMAIL_ARCHIVE) continue;
+    if (s.file !== INBOX_ARCHIVE && namesModule(s.file, s.text, "gmail/archive")) problems.push(`${s.file}: names gmail/archive`);
+    if (s.file !== INBOX_ARCHIVE && /modifyInboxLabel/.test(code(s.text))) problems.push(`${s.file}: names modifyInboxLabel`);
+  }
+  // 4. inbox/archive is reached only from the inbox actions; archiveThread/unarchiveThread are called only there.
+  for (const s of list) {
+    if (s.file === INBOX_ARCHIVE) continue;
+    const c = code(s.text);
+    if (s.file !== INBOX_ACTIONS && namesModule(s.file, s.text, "inbox/archive")) problems.push(`${s.file}: names inbox/archive`);
+    for (const fn of ["archiveThread", "unarchiveThread", "archiveDeps"]) {
+      if (s.file !== INBOX_ACTIONS && callsFn(c, fn)) problems.push(`${s.file}: calls ${fn}`);
+    }
+  }
+  // 5. The actions module: "use server", exactly three exported actions, each guarded first, nothing else exported.
+  const actions = list.find((s) => s.file === INBOX_ACTIONS);
+  if (!actions) problems.push(`${INBOX_ACTIONS} missing`);
+  else {
+    const c = code(actions.text);
+    if (!/^"use server";\n/.test(actions.text)) problems.push(`${INBOX_ACTIONS}: doesn't start with "use server"`);
+    if (!/import\s*\{\s*requireActionUser\s*\}\s*from\s*["']\.\.\/action-guard["']/.test(c)) problems.push(`${INBOX_ACTIONS}: no requireActionUser import`);
+    const exported = [...c.matchAll(/export async function (\w+)\(formData: FormData\) \{\n\s*([^\n]+)/g)];
+    const names = exported.map((e) => e[1]!).sort();
+    if (names.join(",") !== INBOX_ACTION_NAMES.join(",")) problems.push(`${INBOX_ACTIONS}: exported ${names.join(",")}`);
+    for (const e of exported) if (e[2]!.trim() !== "const user = await requireActionUser();") problems.push(`${INBOX_ACTIONS}: ${e[1]} doesn't start with the guard`);
+    const allExports = c.match(/(^|\n)\s*export\b/g) ?? [];
+    if (allExports.length !== exported.length) problems.push(`${INBOX_ACTIONS}: ${allExports.length - exported.length} other export(s)`);
+    if (/approvals\//.test(c)) problems.push(`${INBOX_ACTIONS}: names approvals/`);
+    for (const fn of ["archiveThread", "unarchiveThread"]) {
+      const n = (c.match(new RegExp(`(^|[^A-Za-z0-9_$])${fn}\\(`, "g")) ?? []).length;
+      if (n !== 1) problems.push(`${INBOX_ACTIONS}: ${fn} called ${n} times`);
+    }
+  }
+  // 6. Defence in depth: the AI, the approval queue, ingestion, the client and every API route name none of it.
+  const banned = /gmail\/archive|inbox\/archive|modifyInboxLabel|archiveThread|unarchiveThread|archiveDeps/;
+  for (const s of list) {
+    if (!/^(app\/api\/|lib\/ai\/|lib\/ai-ledger\/|lib\/approvals\/)/.test(s.file) && !["lib/gmail/sync.ts", "lib/gmail/client.ts", "lib/gmail/runtime.ts", "lib/gmail/store.ts"].includes(s.file)) continue;
+    if (banned.test(code(s.text))) problems.push(`${s.file}: reaches the archive modules`);
+  }
+  return problems;
+}
+
+describe("Gmail label change: exactly one owner-initiated INBOX change (inbox-dismiss-archive)", () => {
+  it("batchModify only in lib/gmail/archive.ts, INBOX only, reached only via lib/inbox/archive.ts from the three guarded inbox actions", () => {
+    expect(labelChangeProblems(sources)).toEqual([]);
+  });
+
+  it("positive controls: every listed mutant fails the label-change rule or the global endpoint ban", () => {
+    const get = (f: string) => sources.find((s) => s.file === f)!;
+    const gm = get(GMAIL_ARCHIVE);
+    const ia = get(INBOX_ARCHIVE);
+    const act = get(INBOX_ACTIONS);
+    const triage = get("lib/ai/triage.ts");
+    const cron = get("app/api/cron/gmail-sync/route.ts");
+    const queue = get("app/(app)/queue/actions.ts");
+    const client = get("lib/gmail/client.ts");
+    for (const s of [gm, ia, act, triage, cron, queue, client]) expect(s, "fixture file exists").toBeTruthy();
+    const guard = "const user = await requireActionUser();";
+    const nthGuard = (text: string, n: number, by: string) => {
+      let at = -1;
+      for (let i = 0; i <= n; i++) at = text.indexOf(guard, at + 1);
+      return at < 0 ? text : text.slice(0, at) + by + text.slice(at + guard.length);
+    };
+    const swap = (file: string, text: string) => [...sources.filter((s) => s.file !== file), { file, text }];
+    const fails = (list: { file: string; text: string }[]) => labelChangeProblems(list).length + forbiddenEndpointHits(list).length;
+    const mutants: Record<string, { file: string; base: string; text: string }> = {
+      "second batchModify URL in another file": { file: "lib/gmail/sync.ts", base: get("lib/gmail/sync.ts").text, text: `${get("lib/gmail/sync.ts").text}\nconst u = \`\${GMAIL_BASE}/messages/batchModify\`;\n` },
+      "threads/{id}/modify anywhere": { file: "lib/gmail/sync.ts", base: get("lib/gmail/sync.ts").text, text: `${get("lib/gmail/sync.ts").text}\nconst u = \`\${GMAIL_BASE}/threads/\${id}/modify\`;\n` },
+      "TRASH added to the body": { file: GMAIL_ARCHIVE, base: gm.text, text: gm.text.replace("removeLabelIds: [INBOX]", 'removeLabelIds: [INBOX, "TRASH"]') },
+      "a second label literal": { file: GMAIL_ARCHIVE, base: gm.text, text: gm.text.replace('const INBOX = "INBOX";', 'const INBOX = "INBOX";\nconst X = "UNREAD";') },
+      "addLabelIds used in client.ts": { file: client.file, base: client.text, text: `${client.text}\nconst body = { addLabelIds: [INBOX] };\n` },
+      "inbox/archive imported from lib/ai/triage.ts": { file: triage.file, base: triage.text, text: triage.text.replace('import type { Executor } from "@/db";', 'import type { Executor } from "@/db";\nimport { archiveThread } from "@/lib/inbox/archive";') },
+      "inbox/archive imported from a cron route": { file: cron.file, base: cron.text, text: `import { archiveThread } from "@/lib/inbox/archive";\n${cron.text}` },
+      "inbox/archive imported from queue/actions.ts": { file: queue.file, base: queue.text, text: queue.text.replace('import { db } from "@/db";', 'import { db } from "@/db";\nimport { archiveDeps, archiveThread } from "@/lib/inbox/archive";') },
+      "dynamic import of gmail/archive elsewhere": { file: "lib/tasks/service.ts", base: get("lib/tasks/service.ts").text, text: `${get("lib/tasks/service.ts").text}\nconst lazy = () => import("@/lib/gmail/archive");\n` },
+      "re-export of the label change": { file: "lib/gmail/runtime.ts", base: get("lib/gmail/runtime.ts").text, text: `${get("lib/gmail/runtime.ts").text}\nexport { modifyInboxLabel } from "./archive";\n` },
+      "relative import of gmail/archive from a sibling": { file: "lib/gmail/store.ts", base: get("lib/gmail/store.ts").text, text: `import { MAX_LABEL_CHANGE_IDS } from "./archive";\n${get("lib/gmail/store.ts").text}` },
+      "relative import of inbox/archive from a sibling": { file: "lib/inbox/dismissals.ts", base: get("lib/inbox/dismissals.ts").text, text: `import { archiveDeps as d } from "./archive";\n${get("lib/inbox/dismissals.ts").text}` },
+      "dismissThreadAction guard not first": { file: act.file, base: act.text, text: nthGuard(act.text, 0, `const pre = formData.get("x");\n  ${guard}`) },
+      "dismissThreadAction guard removed": { file: act.file, base: act.text, text: nthGuard(act.text, 0, 'const user = { id: "x" };') },
+      "archiveThreadAction guard not first": { file: act.file, base: act.text, text: nthGuard(act.text, 1, `const pre = formData.get("x");\n  ${guard}`) },
+      "archiveThreadAction guard removed": { file: act.file, base: act.text, text: nthGuard(act.text, 1, 'const user = { id: "x" };') },
+      "restoreThreadAction guard not first": { file: act.file, base: act.text, text: nthGuard(act.text, 2, `const pre = formData.get("x");\n  ${guard}`) },
+      "restoreThreadAction guard removed": { file: act.file, base: act.text, text: nthGuard(act.text, 2, 'const user = { id: "x" };') },
+      "a fourth exported action": { file: act.file, base: act.text, text: `${act.text}\nexport async function otherAction(formData: FormData) {\n  ${guard}\n}\n` },
+      "a non-function export": { file: act.file, base: act.text, text: `${act.text}\nexport const x = 1;\n` },
+      "archiveThread called twice in actions": { file: act.file, base: act.text, text: act.text.replace("revalidatePath(\"/inbox\");\n  if (result === \"archived\")", "revalidatePath(\"/inbox\");\n  await archiveThread(archiveDeps(db()), { userId: user.id, threadId, seen });\n  if (result === \"archived\")") },
+      "approvals/ imported by the inbox actions": { file: act.file, base: act.text, text: act.text.replace('import { db } from "@/db";', 'import { db } from "@/db";\nimport { proposeTemplateReply } from "@/lib/approvals/service";') },
+    };
+    for (const [name, m] of Object.entries(mutants)) {
+      expect(m.text, `${name}: mutant differs`).not.toBe(m.base);
+      expect(fails(swap(m.file, m.text)), name).toBeGreaterThan(0);
+    }
   });
 });
