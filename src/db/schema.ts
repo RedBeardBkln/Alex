@@ -727,6 +727,44 @@ export const assistantIdentities = pgTable(
   ],
 );
 
+// ---------------------------------------------------------------------------------------------
+// Dismiss and Archive (inbox-dismiss-archive): one row per conversation the owner dismissed (hidden
+// in Alex only) or archived (INBOX also removed in Gmail) by clicking in Alex. Whether a row still
+// counts is decided at read time (src/lib/inbox/visibility.ts): a newer incoming message than
+// `through_at` brings the conversation back. Deleted with the thread, the account or the user.
+// Holds Gmail message ids (identifiers), never content.
+// ---------------------------------------------------------------------------------------------
+
+export const threadDismissalKind = pgEnum("thread_dismissal_kind", ["dismissed", "archived"]);
+
+export const threadDismissals = pgTable(
+  "thread_dismissals",
+  {
+    threadId: uuid("thread_id")
+      .primaryKey()
+      .references(() => mailThreads.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** Copied from the thread row, never from a form. */
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => connectedAccounts.id, { onDelete: "cascade" }),
+    kind: threadDismissalKind("kind").notNull(),
+    /** The newest message time the owner saw when clicking; the "comes back" baseline. */
+    throughAt: timestamp("through_at", { withTimezone: true }).notNull(),
+    /** `archived` only: the Gmail ids Alex removed INBOX from, so Undo/Restore puts back exactly those. */
+    archivedMessageIds: text("archived_message_ids").array(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // `::text`: the repo's rule for enum literals in migration CHECKs (55P04 on a fresh DB).
+    check("thread_dismissals_ids_kind_chk", sql`(${t.kind}::text = 'archived') = (${t.archivedMessageIds} IS NOT NULL)`),
+    check("thread_dismissals_ids_count_chk", sql`${t.archivedMessageIds} IS NULL OR cardinality(${t.archivedMessageIds}) BETWEEN 1 AND 1000`),
+    index("thread_dismissals_user_created_idx").on(t.userId, t.createdAt.desc(), t.threadId),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type ConnectedAccount = typeof connectedAccounts.$inferSelect;
 export type MailSyncState = typeof mailSyncState.$inferSelect;
@@ -742,3 +780,4 @@ export type AccountSignature = typeof accountSignatures.$inferSelect;
 export type ReplyTemplate = typeof replyTemplates.$inferSelect;
 export type ReplySuggestion = typeof replySuggestions.$inferSelect;
 export type AssistantIdentity = typeof assistantIdentities.$inferSelect;
+export type ThreadDismissal = typeof threadDismissals.$inferSelect;

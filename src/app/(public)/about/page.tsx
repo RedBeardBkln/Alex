@@ -19,7 +19,9 @@ export default function AboutPage() {
       <ul className="list-disc space-y-2 pl-5">
         <li>
           <strong>One inbox for several Google accounts.</strong> Alex brings mail from the owner&apos;s connected Gmail
-          accounts into one place. Each message stays tied to the account that received it.
+          accounts into one place. Each message stays tied to the account that received it. The owner can dismiss a
+          conversation, which hides it in Alex only, or archive it, which also archives it in Gmail; both can be
+          undone, and a new message brings the conversation back.
         </li>
         <li>
           <strong>Sorting and summaries.</strong> Alex uses an AI model (Anthropic&apos;s Claude) to sort new mail into

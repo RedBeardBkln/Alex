@@ -3,6 +3,7 @@ import type { Executor } from "@/db";
 import { afterMessageCommitted, onMessageStored, type StoredMessage } from "@/lib/approvals/ingest-hook";
 import { recordRecheckFailure } from "@/lib/approvals/recheck";
 import { lockAccountForWrite } from "@/lib/db-locks";
+import { threadCurrentlyDismissed } from "@/lib/inbox/visibility";
 import {
   connectedAccounts,
   mailAttachments,
@@ -640,13 +641,17 @@ const threadTriageJson = sql<InboxThreadRow["triage"]>`(
   order by t.updated_at desc limit 1
 )`;
 
-/** Threads currently in the inbox across all of the user's accounts, newest first, keyset-paged. */
+/**
+ * Threads currently in the inbox across all of the user's accounts, newest first, keyset-paged.
+ * A conversation the owner dismissed in Alex is left out until a newer incoming message arrives
+ * (inbox-dismiss-archive, src/lib/inbox/visibility.ts).
+ */
 export async function listInboxThreads(
   ex: Executor,
   userId: string,
   opts: { before?: InboxCursor; limit: number; needsReply?: boolean },
 ): Promise<InboxThreadRow[]> {
-  const conditions = [eq(mailThreads.userId, userId), eq(mailThreads.inInbox, true)];
+  const conditions = [eq(mailThreads.userId, userId), eq(mailThreads.inInbox, true), sql`not ${threadCurrentlyDismissed(userId)}`];
   // Phase 2c "Needs reply" tab: the triage flag only filters the view; nothing is hidden elsewhere.
   if (opts.needsReply) conditions.push(sql`(${threadTriageJson})->>'needs_reply' = 'true'`);
   if (opts.before) {

@@ -8,7 +8,8 @@ import { googleRequest, type FetchLike, type TokenProvider } from "@/lib/google-
  * users.messages.get, users.messages.attachments.get, users.settings.sendAs.get).
  *
  * Read-only apart from `watch` and `stop`, which only change push-notification configuration.
- * There is deliberately no send, modify, trash, delete, draft or label call here. The one settings
+ * There is deliberately no send, modify, trash, delete, draft or label call here (the owner's
+ * Archive label change is in gmail/archive.ts, outside this client). The one settings
  * call is a GET of one send-as entry: the account's own address, for its signature (phase
  * email-signatures), or the assistant's alias, to check it (send-as-assistant); nothing here writes
  * Gmail settings.

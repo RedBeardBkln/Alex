@@ -203,7 +203,9 @@ describe.skipIf(!testDbUrl)("send as the assistant (Postgres)", () => {
         rmSync(path.join(dir, "0009_send_as_assistant.sql"));
         const journalPath = path.join(dir, "meta", "_journal.json");
         const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: { tag: string }[] };
-        journal.entries = journal.entries.filter((e) => e.tag !== "0009_send_as_assistant");
+        // inbox-dismiss-archive: drop 0009 and every later migration (0010 onwards), so the folder is
+        // really "at 0008"; the migrator skips anything older than the newest applied entry.
+        journal.entries = journal.entries.filter((e) => e.tag < "0009_send_as_assistant");
         writeFileSync(journalPath, JSON.stringify(journal));
         await database.execute(sql`drop schema if exists public cascade; create schema public;`);
         await database.execute(sql`drop schema if exists drizzle cascade`);

@@ -69,7 +69,7 @@ A business account on Google Workspace has another option. You can create a sepa
 
 ## 6. Mail ingestion (Phase 2a)
 
-Alex pulls INBOX mail from every connected Google account into its database: first a 30-day backfill per account, then only new mail. Gmail push notifications arrive through Google Cloud Pub/Sub, and a cron job polls every 5 minutes as a fallback. Ingestion only reads mail. It never sends, labels, archives or marks anything read. (Replies are sent only after you approve them in the queue; see section 9.)
+Alex pulls INBOX mail from every connected Google account into its database: first a 30-day backfill per account, then only new mail. Gmail push notifications arrive through Google Cloud Pub/Sub, and a cron job polls every 5 minutes as a fallback. Ingestion only reads mail. It never sends, labels, archives or marks anything read. (Replies are sent only after you approve them in the queue; see section 9. Archiving a conversation in Gmail happens only when you click **Archive** on it in Alex; see section 19.)
 
 Mail ingestion works with polling alone. Without the Pub/Sub steps below, new mail shows up within about 5 minutes instead of within seconds.
 
@@ -579,7 +579,7 @@ On an account where you set it up and turn it on (the business account), every r
 
 There's **no new Google scope and no reconnect**: Alex only reads the alias's entry in Gmail's "Send mail as" list with the `gmail.modify` access every account already granted, and it never changes Gmail settings. There's no new environment variable or secret.
 
-What Google doesn't document, and these steps check live: that Gmail sends an API message from an accepted "Send mail as" alias when Alex sets it as the From address, whether Gmail adds the alias's own reply-to address or signature to such a message, and whether a Workspace alias reads as "accepted". Alex fails safe: it sends as the assistant only when Gmail lists the alias as accepted when you save or check it, when you approve (the stored state), and again in a live check right before each send. Otherwise nothing is sent.
+What Google doesn't document, and these steps check live: that Gmail sends an API message from an accepted "Send mail as" alias when Alex sets it as the From address, whether Gmail adds the alias's own reply-to address to such a message or signature to a reply sent as the assistant (a new email checked 2026-12-06: not added), and whether a Workspace alias reads as "accepted". Alex fails safe: it sends as the assistant only when Gmail lists the alias as accepted when you save or check it, when you approve (the stored state), and again in a live check right before each send. Otherwise nothing is sent.
 
 ### 18.1 Set up the alias in Google Workspace and Gmail
 
@@ -590,7 +590,7 @@ What Google doesn't document, and these steps check live: that Gmail sends an AP
    - Keep **Treat as an alias** ticked (so replies arrive in this inbox; https://support.google.com/a/answer/1710338). Don't untick it.
    - Continue. If Gmail asks for an outgoing mail (SMTP) server, stop and tell the developer: Alex expects a Workspace alias of this mailbox (step 1), sent through Gmail's own servers.
    - If Gmail says it sent a confirmation email, it arrives in this same inbox: open it and click the link (https://support.google.com/mail/answer/22370).
-3. Still under **Send mail as**, the alias is now listed. Leave its **reply-to address** empty and don't make it the default address: Alex chooses the sender per email itself. Don't set a Gmail signature for the alias: Alex adds the assistant's signature itself, and Google doesn't document whether Gmail would add its own as well (18.4 checks this).
+3. Still under **Send mail as**, the alias is now listed. Leave its **reply-to address** empty and don't make it the default address: Alex chooses the sender per email itself. You may give the alias its own Gmail signature (Gmail settings > **General** > **Signature**, then choose the alias address for it) for emails you write as the assistant directly in Gmail. Emails Alex sends as the assistant use only the assistant's signature from **Settings** in Alex: a live check on 2026-12-06 showed Gmail doesn't add the alias's Gmail signature to a new email Alex sends. 18.4 still checks for exactly one signature, because a reply sent as the assistant hasn't been checked live yet.
 
 ### 18.2 Database migration (before merging)
 
@@ -649,3 +649,66 @@ The automated tests use a fake Gmail, so these are the only checks against Gmail
 4. **Sent copy**: after the next sync, the sent reply appears in the conversation in Alex.
 5. **Blocked when off**: save another reply as the assistant (don't approve it), then **Turn off** in Settings. Approve the item: it's refused with "Sending as your assistant is turned off or no longer verified for this account. Nothing was sent." Turn the assistant back on afterwards, or cancel the item.
 6. **AI smoke** (owner-run, from your own terminal, as in section 11.4): the script now prints five lines; `draft-assistant:` and `suggest-assistant:` use a fixed sample identity. Both should show `stop_reason=end_turn`. Then in Alex, on a conversation in the business account, choose **My assistant** and click **Draft reply with AI**, and separately **Suggest replies** with **My assistant**: check that the text is written as the assistant, refers to you as you set in Settings, and doesn't mention AI. A set of suggestions made for the assistant is labelled "Suggested replies to send as your assistant." If the voice is wrong, tell the developer (the prompt wording is new and untested against the live API).
+
+## 19. Dismiss and Archive
+
+Each conversation in the Inbox (All and Needs reply) and the top of an opened conversation get two buttons:
+
+- **Dismiss** hides the conversation in Alex only. Nothing changes in Gmail: it stays in the Gmail Inbox.
+- **Archive** hides it in Alex and also archives it in that Gmail account (takes it out of the Gmail Inbox). Your click is the approval: there's no queue item. It's recorded in the audit log (`audit_log`), and the notice that follows offers **Undo**, which puts it back in the Gmail Inbox.
+
+A new incoming message in a dismissed or archived conversation brings it back to the Inbox (your own replies don't). One exception: a message you send to yourself in an archived conversation lands in your Gmail Inbox, so it brings that conversation back too (a dismissed one stays hidden). A new **Dismissed** tab on the Inbox lists the conversations you dismissed or archived in Alex, each with **Restore** (for an archived one, Restore also puts it back in the Gmail Inbox, like Undo). Conversations you archive directly in Gmail aren't listed there; they leave Alex's Inbox at the next sync, as before. See "Dismiss and Archive" in `docs/ARCHITECTURE.md`.
+
+There's **no new Google scope and no reconnect**: archiving uses Gmail's `messages.batchModify` with the `gmail.modify` access every account already granted, and only ever removes or adds the `INBOX` label. There's no new environment variable, secret or cron job. The public Privacy and About pages and the note on the Accounts page now say that Alex archives a conversation in Gmail only when you click Archive.
+
+### 19.1 Database migration (before merging)
+
+**Run this before merging to `main`.** The new code reads the new table on every Inbox page (All, Needs reply and Dismissed) and on every conversation page, so until the migration is applied these fail. Apply 0001–0009 first if they aren't applied yet (sections 6.0, 8, 11.1, 12.1, 14.1, 15.1, 16.1, 17.1 and 18.2); `npm run db:migrate` applies whatever is missing, in order. Migration `drizzle/0010_inbox_dismissals.sql` only adds things, so the code already deployed keeps working after it:
+- one enum type: `thread_dismissal_kind` (`dismissed`, `archived`)
+- the table `thread_dismissals` (one row per conversation you dismissed or archived in Alex: which of the two, when, the newest message time you saw, and for an archived one the Gmail IDs of the messages Alex took out of the Inbox), with three foreign keys (all cascade: to the conversation, to the account, so Disconnect deletes the rows, and to the user), two check constraints and one index
+
+It changes no existing column, type or row.
+
+PowerShell, from the repo folder (the same steps as for earlier migrations):
+
+1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the command in step 2.
+2. In PowerShell, run this one line, with the connection string between the single quotes:
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+   ```
+
+3. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it.
+4. If you see an error instead, don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer.
+
+Git Bash, if you prefer it:
+
+```bash
+DATABASE_URL='<the pooled connection string>' npm run db:migrate
+```
+
+### 19.2 After merging: live checks
+
+The automated tests use a fake Gmail, so these are the only checks against Gmail. Google's documentation doesn't say in so many words that archiving through the API means removing the `INBOX` label, nor exactly how a reply brings an archived conversation back; steps 2 and 3 check both. Use conversations in one account that you can reply to from **another of your own addresses**. Report the results in the pull request.
+
+1. **Dismiss**: click **Dismiss** on a conversation. It leaves Alex's Inbox and is listed under **Dismissed** with "Dismissed in Alex". In Gmail (in a browser) it is **still in the Inbox**, unchanged. Then click **Restore** on it on the **Dismissed** tab: it's back in Alex's Inbox, and still unchanged in Gmail.
+2. **Archive and Undo**: click **Archive** on another conversation. Within a few seconds it's gone from the Gmail Inbox, and a Gmail search for `in:archive` finds it. In Alex it's under **Dismissed** with "Archived in Gmail". Click **Undo** in the notice (or **Restore** on the Dismissed tab): it's back in the Gmail Inbox and in Alex's Inbox.
+3. **A reply brings an archived conversation back**: archive a conversation, then reply to it from your other address. Within a few minutes it's back in both the Gmail Inbox and Alex's Inbox, and no longer under **Dismissed**.
+4. **A reply brings a dismissed conversation back**: dismiss a conversation, then reply to it from your other address. After the next sync (up to 5 minutes) it's back in Alex's Inbox.
+5. **Archived directly in Gmail**: archive a conversation in Gmail itself. At the next sync it leaves Alex's Inbox and is **not** listed under Dismissed.
+6. **Audit log**: `audit_log` has these entries for the steps above, with no subject, address or Gmail ID in them:
+   - step 1: `thread.dismissed`, then `thread.restored`;
+   - step 2: `thread.archive_requested`, `thread.archived`, `thread.unarchive_requested`, `thread.unarchived`;
+   - step 3: `thread.archive_requested`, `thread.archived` (the reply that brings it back adds no entry);
+   - step 4: `thread.dismissed` (the reply adds no entry);
+   - step 5: none (archiving in Gmail itself isn't an Alex action).
+
+   In the Neon SQL editor (read-only):
+
+   ```sql
+   select created_at, action, detail from audit_log where action like 'thread.%' order by created_at desc limit 50;
+   ```
+
+   Each `detail` holds only `threadId` (Alex's own ID), and where relevant `kind`, `messages` (a count) or `code`.
+
+If anything differs (for example step 2 leaves the conversation in the Gmail Inbox), stop using Archive and tell the developer; Dismiss changes nothing in Gmail and can keep being used.

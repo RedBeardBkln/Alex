@@ -98,6 +98,9 @@ const PAGES = [
   "src/app/(app)/page.tsx",
   // Quick replies (QR1): the thread page's template-click action (the Settings page and actions are listed above).
   "src/app/(app)/inbox/[threadId]/quick-reply-actions.ts",
+  // inbox-dismiss-archive: the Dismiss/Archive/Restore actions and their buttons (both inbox pages import the buttons).
+  "src/app/(app)/inbox/actions.ts",
+  "src/app/(app)/inbox/thread-buttons.tsx",
 ];
 
 describe("18n: inbox pages never reach the sanitizer", () => {
