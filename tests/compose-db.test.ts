@@ -231,7 +231,8 @@ describe.skipIf(!testDbUrl)("compose new messages (Postgres + fake Gmail)", () =
     } finally {
       await database.update(schema.approvalItems).set({ threadId: null, parentMessageId: null }).where(eq(schema.approvalItems.id, item.id));
       await database.execute(
-        sql`alter table approval_items add constraint approval_items_new_message_shape_chk check (kind <> 'email.send' OR payload->'threading' <> 'null'::jsonb OR (thread_id IS NULL AND parent_message_id IS NULL))`,
+        // H2a (A8): the migration 0011 form (a missing `threading` key counts as null).
+        sql`alter table approval_items add constraint approval_items_new_message_shape_chk check (kind <> 'email.send' OR coalesce(payload->'threading', 'null'::jsonb) <> 'null'::jsonb OR (thread_id IS NULL AND parent_message_id IS NULL))`,
       );
     }
   });
@@ -398,15 +399,19 @@ describe.skipIf(!testDbUrl)("compose new messages (Postgres + fake Gmail)", () =
     const again = (await getOwnItem(database, userId, i1.id))!;
     expect((await approveAndSend(deps(), approveInput(again, { newRecipientLimit: 2 }))).kind).toBe("executed");
     expect((await database.select().from(schema.approvalRecipientCharges).where(eq(schema.approvalRecipientCharges.itemId, i1.id)))[0]!.newRecipients).toBe(1);
-    const view = (await getItemView(database, userId, i1.id, { newRecipientLimit: 2 }))!;
+    // H2a (A11): the page computes the cap only for an open item, so read it through one (i2 is pending again).
+    const view = (await getItemView(database, userId, i2.id, { newRecipientLimit: 2 }))!;
     expect(view.cap).toEqual({ limit: 2, usedToday: 1, remaining: 1 });
   });
 
   it("F1: a reply's parent in TRASH or SPAM doesn't exempt its addresses; the normal rules apply", async () => {
     for (const label of ["TRASH", "SPAM"]) {
       await database.delete(schema.approvalItems);
-      const { thread, message } = await storedThread({ cc: `cc-${label}@example.net`, labels: ["INBOX", label] });
+      // H2a (B18): a reply to a parent already in TRASH or SPAM is refused, so the parent moves there
+      // after the item was proposed (the case that remains).
+      const { thread, message } = await storedThread({ cc: `cc-${label}@example.net`, labels: ["INBOX"] });
       const r = await proposeReply(database, { userId, threadId: thread.id, parentMessageId: message.id, to: "alice@example.org", cc: `cc-${label}@example.net`, subject: "Re: Lunch", bodyText: "ok", includeQuote: false });
+      await database.update(schema.mailMessages).set({ labelIds: ["INBOX", label] }).where(eq(schema.mailMessages.id, message.id));
       const item = (await getOwnItem(database, userId, (r as { itemId: string }).itemId))!;
       expect([...(await seenAddresses(database, userId, [`cc-${label}@example.net`], { messageId: message.id, accountId: accountA.id }))], label).toEqual([]);
       // alice@ (the parent's From) isn't seen either: (d) excludes TRASH/SPAM senders.
@@ -496,7 +501,8 @@ describe.skipIf(!testDbUrl)("compose new messages (Postgres + fake Gmail)", () =
     const text = Buffer.from(sends[0]!.raw, "base64url").toString("utf8");
     const head = text.slice(0, text.indexOf("\r\n\r\n"));
     expect(head).toContain("From: work@example.com\r\nTo: bob@example.org\r\nCc: amy@example.net\r\nSubject: Plans\r\n");
-    expect(head).not.toMatch(/In-Reply-To|References|Bcc/i);
+    // H2a (B19): header names at line starts only (a random Message-ID's hex could contain "bcc").
+    expect(head).not.toMatch(/^(In-Reply-To|References|Bcc):/im);
     const after = (await getOwnItem(database, userId, item.id))!;
     expect(head).toContain(`Message-ID: ${after.messageIdHeader}`);
     const body = Buffer.from(text.slice(text.indexOf("\r\n\r\n") + 4).replace(/\r\n/g, ""), "base64").toString("utf8");

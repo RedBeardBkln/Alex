@@ -72,8 +72,11 @@ export async function threadDismissalState(ex: Executor, userId: string, threadI
   return row?.kind ?? "none";
 }
 
-/** True if the thread has a stored incoming message newer than `seen` (the stale-page guard, Q4). */
-export async function hasNewerIncoming(ex: Executor, userId: string, threadId: string, seen: Date): Promise<boolean> {
+/**
+ * True if the thread has a stored incoming message newer than `seen` (the stale-page guard, Q4).
+ * H2a (B37): one object argument, so the two adjacent string ids can't be swapped silently.
+ */
+export async function hasNewerIncoming(ex: Executor, { userId, threadId, seen }: { userId: string; threadId: string; seen: Date }): Promise<boolean> {
   const rows = await ex
     .select({ one: sql<number>`1` })
     .from(mailMessages)
@@ -195,7 +198,7 @@ async function dismissLocked(tx: Executor, input: ThreadRef & { seen: Date }, ac
   await lockThreadDismissal(tx, input.threadId);
   const thread = await lockedThread(tx, input);
   if (!thread || thread.accountId !== accountId) return "thread_gone";
-  if (await hasNewerIncoming(tx, input.userId, input.threadId, input.seen)) return "stale";
+  if (await hasNewerIncoming(tx, { userId: input.userId, threadId: input.threadId, seen: input.seen })) return "stale";
   if (!thread.inInbox) return "not_in_inbox";
   if ((await threadDismissalState(tx, input.userId, input.threadId)) === "dismissed") return "already_dismissed";
   const values = { kind: "dismissed" as const, throughAt: input.seen, archivedMessageIds: null, createdAt: new Date() };

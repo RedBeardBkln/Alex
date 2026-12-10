@@ -9,6 +9,7 @@ import { outgoingBody } from "@/lib/approvals/payload";
 import { invisibleCharacters, linksNotInThread, newRecipients, subjectWarnings, type InvisibleFinding } from "@/lib/approvals/warnings";
 import { newRecipientLimit } from "@/lib/approvals/recipients";
 import { getItemView, MARK_NOT_SENT_AFTER_MS, STUCK_EXECUTING_MS } from "@/lib/approvals/service";
+import { noticeText } from "@/lib/notice-text";
 import { requireUser } from "@/lib/session";
 import { LocalTime } from "../../../local-time";
 import { MessageBody } from "../../inbox/[threadId]/message-body";
@@ -211,13 +212,13 @@ export default async function QueueItemPage({
           ← Queue
         </Link>
       </p>
-      {notice && NOTICES[notice] && (
+      {noticeText(NOTICES, notice) !== null && (
         <p role="status" className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
           {isNew && notice === "account_mismatch"
             ? NEW_MESSAGE_ACCOUNT_MISMATCH
             : notice === "new_recipient_limit" && overLimit
               ? overLimitText
-              : NOTICES[notice]}
+              : noticeText(NOTICES, notice)}
         </p>
       )}
 
@@ -466,7 +467,7 @@ export default async function QueueItemPage({
       {open && edit === "1" && (
         <section className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
           <h2 className="mb-2 font-medium">Edit</h2>
-          {error && <p className="mb-2 rounded-md bg-[var(--warn-bg)] px-3 py-2">{EDIT_ERRORS[error] ?? "Couldn't save."}</p>}
+          {error && <p className="mb-2 rounded-md bg-[var(--warn-bg)] px-3 py-2">{noticeText(EDIT_ERRORS, error) ?? "Couldn't save."}</p>}
           <form action={editItemAction} className="space-y-3">
             <input type="hidden" name="itemId" value={item.id} />
             <input type="hidden" name="revision" value={item.revision} />

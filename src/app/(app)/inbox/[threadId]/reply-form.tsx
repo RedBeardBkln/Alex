@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { noticeText } from "@/lib/notice-text";
 import { REPLY_ERRORS, ReplyFormFields } from "./reply-form-fields";
 import type { AssistantChoice } from "../../send-as-ui";
 import type { SignaturePreviewData } from "../../signature-ui";
@@ -37,7 +38,7 @@ export function ReplyForm({ threadId, parentMessageId, account, mode, defaults, 
       </div>
       {error && (
         <p role="alert" className="mb-3 rounded-md bg-[var(--warn-bg)] px-3 py-2 text-sm">
-          {REPLY_ERRORS[error] ?? "The reply couldn't be saved."}
+          {noticeText(REPLY_ERRORS, error) ?? "The reply couldn't be saved."}
         </p>
       )}
       <ReplyFormFields

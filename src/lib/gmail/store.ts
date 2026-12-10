@@ -667,7 +667,8 @@ export async function listInboxThreads(
       accountLabel: connectedAccounts.label,
       subject: mailThreads.subject,
       snippet: mailThreads.snippet,
-      sender: sql<string | null>`(select m.from_header from mail_messages m where m.thread_id = ${mailThreads.id} order by m.internal_date desc, m.id desc limit 1)`,
+      // H2a (B36): scoped to the user too, like its twin in listDismissedThreads.
+      sender: sql<string | null>`(select m.from_header from mail_messages m where m.thread_id = ${mailThreads.id} and m.user_id = ${userId}::uuid order by m.internal_date desc, m.id desc limit 1)`,
       lastMessageAt: mailThreads.lastMessageAt,
       messageCount: mailThreads.messageCount,
       hasUnread: mailThreads.hasUnread,

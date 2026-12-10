@@ -97,6 +97,7 @@ export async function restoreThreadAction(formData: FormData) {
       ? await guardedWrite("restoreDismissed", () => restoreDismissed(db(), { userId: user.id, threadId }))
       : await guardedWrite("unarchiveThread", () => unarchiveThread(archiveDeps(db()), { userId: user.id, threadId }));
   revalidatePath("/inbox");
-  if (result === "restored") redirect(from === "thread" ? `/inbox/${threadId}?notice=restored` : listUrl(from, "notice=restored"));
+  // H2a: restored_partly (some messages left in Gmail Trash or Spam) lands where restored does.
+  if (result === "restored" || result === "restored_partly") redirect(from === "thread" ? `/inbox/${threadId}?notice=${result}` : listUrl(from, `notice=${result}`));
   redirect(noticeUrl(from, threadId, result));
 }

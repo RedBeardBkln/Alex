@@ -46,7 +46,8 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 
 const HOST = "alex.example.com";
 const MIN = 60_000;
-const AUDIT_KEYS = new Set(["threadId", "kind", "messages", "code"]);
+// H2a (B35): `skipped` (a count) on thread.unarchive_requested when Trash/Spam/deleted messages were left out.
+const AUDIT_KEYS = new Set(["threadId", "kind", "messages", "code", "skipped"]);
 
 describe.skipIf(!testDbUrl)("inbox Dismiss and Archive (Postgres)", () => {
   let client: Awaited<ReturnType<typeof openTestDb>>["client"];
@@ -94,6 +95,8 @@ describe.skipIf(!testDbUrl)("inbox Dismiss and Archive (Postgres)", () => {
       return nextOutcome;
     },
     tokenFor: () => async () => "token",
+    // H2a (B35): the fresh label read before Undo/Restore; every message is outside Trash and Spam here.
+    reader: () => ({ getMessageMinimal: async (id: string) => ({ id, threadId: "t", labelIds: [] }) }),
   });
 
   type Msg = { at: number; labels?: string[]; sent?: boolean };
@@ -186,7 +189,8 @@ describe.skipIf(!testDbUrl)("inbox Dismiss and Archive (Postgres)", () => {
         cpSync("drizzle", dir, { recursive: true });
         const journalPath = path.join(dir, "meta", "_journal.json");
         const journal = JSON.parse(readFileSync(journalPath, "utf8")) as { entries: { idx: number; tag: string }[] };
-        expect(journal.entries.at(-1)!.tag).toBe("0010_inbox_dismissals");
+        // H2a: 0011 came after; the filter below still drops 0010 and everything newer.
+        expect(journal.entries.map((e) => e.tag)).toContain("0010_inbox_dismissals");
         writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.idx < 10) }));
         // A separate database on the same test server (the migrations name the public schema), dropped afterwards.
         const admin = postgres(testDbUrl!, { max: 1, onnotice: () => {} });

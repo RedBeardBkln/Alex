@@ -6,9 +6,10 @@ import { accountConnectedDetail } from "@/lib/audit-details";
 import { env } from "@/lib/env";
 import { defaultSyncDeps } from "@/lib/gmail/runtime";
 import { syncAfterConnect } from "@/lib/gmail/sync";
-import { googleClient, grantedScopes, identityFromTokens, missingScopes } from "@/lib/google";
+import { googleClient, grantedScopes, identityFromTokens, missingScopes, oauthErrorCode } from "@/lib/google";
 import { redirectTo } from "@/lib/http";
 import { finishOAuth } from "@/lib/oauth-state";
+import { errorName } from "@/lib/pg-errors";
 import { currentUser } from "@/lib/session";
 
 // The after() ingestion setup below runs within this route's max duration (follow-up N4).
@@ -28,7 +29,7 @@ export async function GET(request: NextRequest) {
   try {
     tokens = await googleClient("connect").validateAuthorizationCode(code, pending.codeVerifier);
   } catch (err) {
-    console.error("Account token exchange failed", err);
+    console.error("Account token exchange failed", { error: errorName(err), code: oauthErrorCode(err) });
     return redirectTo("/", { error: "google" });
   }
 

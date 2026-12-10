@@ -64,6 +64,7 @@ describe.skipIf(!testDbUrl)("tester: inbox Dismiss / Archive end to end (Postgre
   let userId: string;
   let account: ConnectedAccount;
   let fetches: FetchCall[];
+  let minimalReads: string[];
   let fetchStatus: number;
   let duringFetch: (() => Promise<void>) | null;
   let gid = 0;
@@ -84,9 +85,18 @@ describe.skipIf(!testDbUrl)("tester: inbox Dismiss / Archive end to end (Postgre
     state.origin = "https://alex.example.com";
     account = await googleAccount(userId, "work@example.com");
     fetches = [];
+    minimalReads = [];
     fetchStatus = 200;
     duringFetch = null;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      // H2a (coder, plan v1.1 A.7): the restore path's read-only label check (messages.get, format=minimal)
+      // is answered from the fake Gmail and kept out of `fetches`, which records the label changes only.
+      const minimal = /^https:\/\/gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/([A-Za-z0-9_-]+)\?format=minimal$/.exec(String(url));
+      if (minimal && (init?.method ?? "GET") === "GET") {
+        minimalReads.push(minimal[1]!);
+        const m = gmail.messages.get(minimal[1]!);
+        return m ? Response.json({ id: m.id, threadId: m.threadId, labelIds: [...m.labelIds] }) : Response.json({ error: { code: 404 } }, { status: 404 });
+      }
       fetches.push({ url: String(url), method: String(init?.method), body: JSON.parse(String(init?.body ?? "null")) });
       if (duringFetch) {
         const f = duringFetch;
@@ -142,7 +152,8 @@ describe.skipIf(!testDbUrl)("tester: inbox Dismiss / Archive end to end (Postgre
     for (const id of req.ids) (req.change === "archive" ? gmail.removeLabels(id, ["INBOX"]) : gmail.addLabels(id, ["INBOX"]));
     return { kind: "ok" };
   };
-  const archiveDepsWithGmail = (): ArchiveDeps => ({ db: database, modify: gmailModify(), tokenFor: () => async () => "tok" });
+  // H2a (coder, plan v1.1 A.7 names this file): the fresh label read before Undo/Restore reads the fake Gmail.
+  const archiveDepsWithGmail = (): ArchiveDeps => ({ db: database, modify: gmailModify(), tokenFor: () => async () => "tok", reader: () => gmail });
 
   // ---- the real Server Actions ---------------------------------------------------------------------
   async function act(name: "dismissThreadAction" | "archiveThreadAction" | "restoreThreadAction", fields: Record<string, string>): Promise<string> {

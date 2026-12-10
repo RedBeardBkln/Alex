@@ -1,6 +1,7 @@
 import { db } from "@/db";
 import { listAccounts, type AccountSummary } from "@/lib/accounts";
 import { env } from "@/lib/env";
+import { noticeText } from "@/lib/notice-text";
 import { mailStatusByAccount, type AccountMailStatus } from "@/lib/gmail/store";
 import { reconnectBy } from "@/lib/google";
 import { requireUser } from "@/lib/session";
@@ -29,6 +30,7 @@ export default async function AccountsPage({
 }) {
   const user = await requireUser();
   const params = await searchParams;
+  const errorText = noticeText(ERRORS, params.error);
   const [accounts, mailStatus, due, signatures] = await Promise.all([
     listAccounts(db(), user.id),
     mailStatusByAccount(db(), user.id),
@@ -52,10 +54,10 @@ export default async function AccountsPage({
           Connected {params.connected}.
         </p>
       )}
-      {params.error && ERRORS[params.error] && (
+      {errorText && (
         <p role="alert" className="rounded-md border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-sm">
           {params.email ? `${params.email}: ` : ""}
-          {ERRORS[params.error]}
+          {errorText}
         </p>
       )}
 

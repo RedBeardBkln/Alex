@@ -35,6 +35,15 @@ export const DISMISS_NOTICES: Record<string, string> = {
   already_archived: "That conversation is already archived.",
   nothing_to_restore: "That conversation isn't dismissed or archived, so there was nothing to restore.",
   invalid: "That request wasn't valid, so nothing was changed. Reload the page and try again.",
+  // H2a (B35, owner Q5 option b): the fresh Gmail label check before Undo/Restore. Approved word for word.
+  restore_check_failed:
+    "Alex couldn't check with Gmail where this conversation's messages are now, so nothing was moved back to the Gmail Inbox. It's still archived, in Gmail and in Alex. Try again in a few minutes.",
+  restore_too_large:
+    "This conversation has more than 100 archived messages, too many for Alex to check before moving them back. Nothing was changed; you can move it back to the Inbox in Gmail.",
+  restore_all_skipped:
+    "Every archived message in this conversation is now in Gmail's Trash or Spam, or was deleted, so Alex didn't move anything back to the Gmail Inbox. It's no longer listed under Dismissed.",
+  restored_partly:
+    "Restored. The conversation is back in the Inbox, in Gmail and in Alex. Messages from it that are now in Gmail's Trash or Spam, or were deleted, were left where they are.",
 };
 
 /** Notices after which the Inbox offers Undo (when the conversation is still under Dismissed). */

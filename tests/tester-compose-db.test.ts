@@ -352,7 +352,10 @@ describe.skipIf(!testDbUrl)("tester: compose (Postgres + fake sender)", () => {
       expect((await approveItem(database, approveInput(probe, { newRecipientLimit: 1 }))).kind).toBe("approved");
       // Cancelling the failed item doesn't bring the count back.
       expect(await cancelItem(database, userId, u.id)).toBe(true);
-      const used = (await getItemView(database, userId, probe.id, { newRecipientLimit: 1 }))!.cap;
+      // H2a (A11, plan §4.4 step 8): the cap is computed only for an open item (probe is approved now),
+      // so read today's usage through a fresh pending item; the count must still be probe's 1 only.
+      const reader = await compose({ to: "reader@example.org" });
+      const used = (await getItemView(database, userId, reader.id, { newRecipientLimit: 1 }))!.cap;
       expect(used).toEqual({ limit: 1, usedToday: 1, remaining: 0 });
     });
 
@@ -427,10 +430,16 @@ describe.skipIf(!testDbUrl)("tester: compose (Postgres + fake sender)", () => {
     for (const label of ["TRASH", "SPAM"]) {
       it(`a parent the reply is to, in ${label}: its Cc'd never-seen addresses are NOT exempt (F1 fixed), at approve and on the page`, async () => {
         const cc = Array.from({ length: 12 }, (_, i) => `trashcc${i}@example.net`);
+        // H2a (B18, plan §4.4 step 6): a reply to a parent already in TRASH/SPAM is refused (not_found),
+        // so the parent is proposed to while visible and then moves to TRASH/SPAM (the case that remains).
         const { thread, message } = await storedMessage({ from: "trashed@example.net", cc: cc.join(", "), labels: [label] });
-        expect([...(await seenAddresses(database, userId, ["trashed@example.net", ...cc]))]).toEqual([]);
+        const refused = await proposeReply(database, { userId, threadId: thread.id, parentMessageId: message.id, to: "trashed@example.net", cc: cc.join("\n"), subject: "Re: Lunch", bodyText: "ok", includeQuote: false });
+        expect(refused).toEqual({ ok: false, error: "not_found" });
+        await database.update(schema.mailMessages).set({ labelIds: ["INBOX"] }).where(eq(schema.mailMessages.id, message.id));
         const r = await proposeReply(database, { userId, threadId: thread.id, parentMessageId: message.id, to: "trashed@example.net", cc: cc.join("\n"), subject: "Re: Lunch", bodyText: "ok", includeQuote: false });
         expect(r.ok).toBe(true);
+        await database.update(schema.mailMessages).set({ labelIds: [label] }).where(eq(schema.mailMessages.id, message.id));
+        expect([...(await seenAddresses(database, userId, ["trashed@example.net", ...cc]))]).toEqual([]);
         const item = await reload((r as { itemId: string }).itemId);
         expect((await getItemView(database, userId, item.id, { newRecipientLimit: 10 }))!.firstTime.sort()).toEqual(["trashed@example.net", ...cc].sort());
         const res = await approveItem(database, approveInput(item, { confirmedRecipients: undefined, newRecipientLimit: 10 }));
@@ -566,8 +575,28 @@ describe.skipIf(!testDbUrl)("tester: compose (Postgres + fake sender)", () => {
       }
       note(`R8 constraint results ${JSON.stringify(results)}`);
       expect(results.threadingJsonNull).toBe("rejected");
-      // The gap the plan named: a missing key (or a non-object payload) passes the constraint.
-      expect(results.noThreadingKey).toBe("accepted");
+      // H2a (A8, migration 0011): the gap this test used to record (a missing key, or a non-object
+      // payload, passing the constraint on a thread-linked row) is closed by the coalesce form.
+      expect(results).toEqual({ noThreadingKey: "rejected", threadingJsonNull: "rejected", payloadIsArray: "rejected", payloadIsString: "rejected" });
+      // The constraint still lets the same broken shapes through on a row with no thread or parent
+      // (a new message); the app must refuse each of those at approve and at execute.
+      for (const [name, payload] of Object.entries(shapes)) {
+        if (name === "threadingJsonNull") continue; // a valid new message shape
+        const err = await pgError(
+          database.insert(schema.approvalItems).values({
+            userId,
+            kind: "email.send",
+            source: "owner",
+            status: "pending",
+            accountId: accountA.id,
+            payload: payload as schema.ApprovalItem["payload"],
+            revision: 1,
+            contentHash: contentHash("email.send", accountA.id, payload),
+          }),
+        );
+        expect(err, name).toBe("no error");
+      }
+      expect((await database.select().from(schema.approvalItems)).length).toBe(3);
       // The app must still refuse every accepted row at approve and at execute.
       const rows = await database.select().from(schema.approvalItems);
       for (const row of rows) {

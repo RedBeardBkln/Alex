@@ -58,6 +58,8 @@ describe.skipIf(!testDbUrl)("tester r4: a second user's message in the same thre
       return { kind: "ok" };
     },
     tokenFor: () => async () => "token",
+    // H2a (coder, plan v1.1 A.7 names this file): ArchiveDeps gained the read-only label reader.
+    reader: () => ({ getMessageMinimal: async (id: string) => ({ id, threadId: "t", labelIds: [] }) }),
   });
 
   async function addMessage(threadId: string, gt: string, acc: ConnectedAccount, at: number, from: string) {
@@ -100,9 +102,10 @@ describe.skipIf(!testDbUrl)("tester r4: a second user's message in the same thre
   it("hasNewerIncoming: the stale guard ignores the other user's newer message (and sees it for that user)", async () => {
     const t = await threadA();
     await foreignNewer(t);
-    expect(await hasNewerIncoming(database, userA, t.id, t.seen)).toBe(false);
+    // H2a (coder, B37): hasNewerIncoming takes one object argument now; same assertions.
+    expect(await hasNewerIncoming(database, { userId: userA, threadId: t.id, seen: t.seen })).toBe(false);
     // Positive control: the row is there and newer; only the user filter hides it.
-    expect(await hasNewerIncoming(database, userB, t.id, t.seen)).toBe(true);
+    expect(await hasNewerIncoming(database, { userId: userB, threadId: t.id, seen: t.seen })).toBe(true);
   });
 
   it("Dismiss and Archive are not refused as stale because of the other user's message", async () => {

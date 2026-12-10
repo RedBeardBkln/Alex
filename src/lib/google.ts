@@ -1,4 +1,4 @@
-import { decodeIdToken, Google, type OAuth2Tokens } from "arctic";
+import { decodeIdToken, Google, OAuth2RequestError, type OAuth2Tokens } from "arctic";
 import { env } from "@/lib/env";
 
 /**
@@ -84,4 +84,14 @@ export function reconnectBy(consentedAt: Date, testingMode: boolean): Date | nul
 
 export function isAllowedEmail(email: string, allowed: string[]): boolean {
   return allowed.includes(email.trim().toLowerCase());
+}
+
+/**
+ * H2a (B4): the OAuth error code of a failed token request (arctic's OAuth2RequestError `code`, for
+ * example `invalid_grant`), only if it is a short lowercase token; otherwise null. Never the
+ * error's description or message.
+ */
+export function oauthErrorCode(err: unknown): string | null {
+  if (!(err instanceof OAuth2RequestError)) return null;
+  return typeof err.code === "string" && /^[a-z_]{1,64}$/.test(err.code) ? err.code : null;
 }

@@ -380,9 +380,11 @@ export const approvalItems = pgTable(
     index("approval_items_account_message_id_idx").on(t.accountId, t.messageIdHeader),
     check("approval_items_email_send_account_chk", sql`${t.kind} <> 'email.send' OR ${t.accountId} IS NOT NULL`),
     // Phase 2d backstop: a new message (threading null) is never linked to a thread or a parent.
+    // H2a (A8, migration 0011): a payload with no `threading` key at all counts as null too
+    // (`->` gives SQL NULL for a missing key, which made the old form pass).
     check(
       "approval_items_new_message_shape_chk",
-      sql`${t.kind} <> 'email.send' OR ${t.payload}->'threading' <> 'null'::jsonb OR (${t.threadId} IS NULL AND ${t.parentMessageId} IS NULL)`,
+      sql`${t.kind} <> 'email.send' OR coalesce(${t.payload}->'threading', 'null'::jsonb) <> 'null'::jsonb OR (${t.threadId} IS NULL AND ${t.parentMessageId} IS NULL)`,
     ),
     // Quick replies (QR1): a template item is the owner's; an AI origin is only on an AI item.
     // `source` is compared as text: on a fresh database the migrator applies every migration in one
@@ -753,7 +755,7 @@ export const threadDismissals = pgTable(
     kind: threadDismissalKind("kind").notNull(),
     /** The newest message time the owner saw when clicking; the "comes back" baseline. */
     throughAt: timestamp("through_at", { withTimezone: true }).notNull(),
-    /** `archived` only: the Gmail ids Alex removed INBOX from, so Undo/Restore puts back exactly those. */
+    /** `archived` only: the Gmail ids Alex removed INBOX from, so Undo/Restore puts back only those (H2a: and only the ones Gmail still has outside Trash and Spam). */
     archivedMessageIds: text("archived_message_ids").array(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },

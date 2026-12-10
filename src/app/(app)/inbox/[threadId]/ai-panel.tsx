@@ -1,4 +1,5 @@
 import type { MailTriage } from "@/db/schema";
+import { noticeText } from "@/lib/notice-text";
 import { AiDraftButtons } from "./ai-draft-buttons";
 import { draftReplyAction, triageThreadAction } from "./ai-actions";
 import { ASSISTANT_UNAVAILABLE_TEXT, SendAsRadio, type AssistantChoice } from "../../send-as-ui";
@@ -50,6 +51,7 @@ export type AiPanelProps = {
 
 export function AiPanel({ threadId, configured, draftCapped, triage, aiError, aiTriage, ownerAddress, assistant }: AiPanelProps) {
   const disabledReason = !configured ? "AI not configured." : draftCapped ? DRAFT_ERRORS.capped : null;
+  const triageText = noticeText(TRIAGE_OUTCOMES, aiTriage);
   return (
     <section id="ai" className="space-y-3 rounded-lg border border-[var(--border)] p-4 text-sm">
       <h2 className="font-semibold">AI</h2>
@@ -75,11 +77,11 @@ export function AiPanel({ threadId, configured, draftCapped, triage, aiError, ai
           )}
         </div>
       )}
-      {aiTriage && TRIAGE_OUTCOMES[aiTriage] && <p role="status">{TRIAGE_OUTCOMES[aiTriage]}</p>}
+      {triageText && <p role="status">{triageText}</p>}
 
       {aiError && (
         <p role="alert" className="rounded-md bg-[var(--warn-bg)] px-3 py-2">
-          {DRAFT_ERRORS[aiError] ?? "AI draft failed; try again or write it yourself."}
+          {noticeText(DRAFT_ERRORS, aiError) ?? "AI draft failed; try again or write it yourself."}
         </p>
       )}
       {disabledReason ? (

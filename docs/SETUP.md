@@ -480,11 +480,19 @@ Git Bash:
 DATABASE_URL='<the pooled connection string>' npm run db:migrate
 ```
 
-PowerShell:
+PowerShell, in one window (see "Connection strings left in PowerShell's history" in section 20.1):
 
-```powershell
-$env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
-```
+1. Run this line on its own first. It keeps the connection string out of PowerShell's history file for this window only; nothing visible happens and the prompt comes back:
+
+   ```powershell
+   Set-PSReadLineOption -HistorySaveStyle SaveNothing
+   ```
+
+2. Then run this line, with the connection string between the single quotes. You see `[✓] migrations applied successfully!` at the end and the prompt comes back. Then close the window.
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+   ```
 
 ### 15.2 After merging: live checks
 
@@ -515,11 +523,19 @@ Git Bash:
 DATABASE_URL='<the pooled connection string>' npm run db:migrate
 ```
 
-PowerShell:
+PowerShell, in one window (see "Connection strings left in PowerShell's history" in section 20.1):
 
-```powershell
-$env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
-```
+1. Run this line on its own first. It keeps the connection string out of PowerShell's history file for this window only; nothing visible happens and the prompt comes back:
+
+   ```powershell
+   Set-PSReadLineOption -HistorySaveStyle SaveNothing
+   ```
+
+2. Then run this line, with the connection string between the single quotes. You see `[✓] migrations applied successfully!` at the end and the prompt comes back. Then close the window.
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+   ```
 
 ### 16.2 After merging: live check
 
@@ -549,11 +565,19 @@ Git Bash:
 DATABASE_URL='<the pooled connection string>' npm run db:migrate
 ```
 
-PowerShell:
+PowerShell, in one window (see "Connection strings left in PowerShell's history" in section 20.1):
 
-```powershell
-$env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
-```
+1. Run this line on its own first. It keeps the connection string out of PowerShell's history file for this window only; nothing visible happens and the prompt comes back:
+
+   ```powershell
+   Set-PSReadLineOption -HistorySaveStyle SaveNothing
+   ```
+
+2. Then run this line, with the connection string between the single quotes. You see `[✓] migrations applied successfully!` at the end and the prompt comes back. Then close the window.
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+   ```
 
 ### 17.2 Daily caps (optional)
 
@@ -602,15 +626,21 @@ It adds no enum value and changes no existing column, type or row.
 
 PowerShell, from the repo folder (the same steps as for earlier migrations):
 
-1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the command in step 2.
-2. In PowerShell, run this one line, with the connection string between the single quotes:
+1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the command in step 3.
+2. In PowerShell, run this line first, to keep the connection string out of PowerShell's history file. Nothing visible happens and the prompt comes back. It applies to this window only; do step 3 in the same window (see "Connection strings left in PowerShell's history" in section 20.1):
+
+   ```powershell
+   Set-PSReadLineOption -HistorySaveStyle SaveNothing
+   ```
+
+3. In the same window, run this one line, with the connection string between the single quotes:
 
    ```powershell
    $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
    ```
 
-3. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it.
-4. If you see an error instead, don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer.
+4. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it. Then close the window.
+5. If you see an error instead, don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer.
 
 Git Bash, if you prefer it:
 
@@ -671,15 +701,21 @@ It changes no existing column, type or row.
 
 PowerShell, from the repo folder (the same steps as for earlier migrations):
 
-1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the command in step 2.
-2. In PowerShell, run this one line, with the connection string between the single quotes:
+1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the command in step 3.
+2. In PowerShell, run this line first, to keep the connection string out of PowerShell's history file. Nothing visible happens and the prompt comes back. It applies to this window only; do step 3 in the same window (see "Connection strings left in PowerShell's history" in section 20.1):
+
+   ```powershell
+   Set-PSReadLineOption -HistorySaveStyle SaveNothing
+   ```
+
+3. In the same window, run this one line, with the connection string between the single quotes:
 
    ```powershell
    $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
    ```
 
-3. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it.
-4. If you see an error instead, don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer.
+4. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it. Then close the window.
+5. If you see an error instead, don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer.
 
 Git Bash, if you prefer it:
 
@@ -712,3 +748,108 @@ The automated tests use a fake Gmail, so these are the only checks against Gmail
    Each `detail` holds only `threadId` (Alex's own ID), and where relevant `kind`, `messages` (a count) or `code`.
 
 If anything differs (for example step 2 leaves the conversation in the Gmail Inbox), stop using Archive and tell the developer; Dismiss changes nothing in Gmail and can keep being used.
+
+## 20. Approval-path hardening (H2a)
+
+Mostly invisible changes; what you may notice:
+
+- **Undo and Restore of an archived conversation ask Gmail first.** Before putting a conversation back in the Gmail Inbox, Alex reads each archived message's current labels from Gmail (a read-only `messages.get` with `format=minimal`: message ID and labels only, with the `gmail.modify` access every account already granted, so **no new scope and no reconnect**). Messages that are now in Gmail's Trash or Spam, or were deleted, are left where they are, and the notice says so. If Gmail can't be asked (an error, or no answer within 20 seconds), nothing is changed and the conversation stays archived. A conversation with more than 100 archived messages can't be restored from Alex (move it back in Gmail instead). A message moved to Trash in the few seconds between Alex's check and the change can still be put back in the Inbox: Gmail has no "only if" form of the change.
+- **A reply to a message that is now in Trash or Spam is refused** ("This thread or message is no longer available."), for typed replies, quick replies and AI drafts.
+- **The Privacy page** now says Undo puts back "only those" messages (it said "exactly those"), with a new "Last updated" date.
+- The Accounts page's Label, Disconnect and Test connection buttons now also check that the request comes from Alex's own address (as the other buttons already do), and a failed action logs no data, only the error's type and database code.
+
+There's no new environment variable, secret, cron job or Google setting. See "Approval queue", "Dismiss and Archive" and "Security model" in `docs/ARCHITECTURE.md`.
+
+### 20.1 Database migration (before merging)
+
+**Run this before merging to `main`.** Migration `drizzle/0011_approval_threading_check.sql` replaces one check constraint on `approval_items` (`approval_items_new_message_shape_chk`) with a slightly stricter one: an email item whose saved content has no `threading` field at all can't be linked to a conversation. Alex never saves such an item (the code already requires the field), so the check below should find none. It changes no column, type or row, and the code already deployed keeps working after it. Apply 0001–0010 first if they aren't applied yet (sections 6.0 to 19.1); `npm run db:migrate` applies whatever is missing, in order.
+
+All steps are in Windows PowerShell, from the repo folder (`cd` into it first), all in **the same PowerShell window**. Steps 3 to 6 only read the database; step 7 changes it.
+
+1. Copy the **pooled** connection string (the value of `DATABASE_URL` in Vercel, section 2). Don't paste it anywhere except the commands below.
+2. **Keep the connection string out of PowerShell's history file.** Run this line. Nothing visible happens and the prompt comes back:
+
+   ```powershell
+   Set-PSReadLineOption -HistorySaveStyle SaveNothing
+   ```
+
+   It applies to this PowerShell window only, until you close it: the lines you type in it are no longer saved to the history file on disk (normally PowerShell saves every line you type there, connection string included). Do the remaining steps in this window, and close it at the end (step 10). Don't turn saving back on in this window: PowerShell would then save every line typed in it so far.
+3. **Check first (read-only).** Run this line, with the connection string between the single quotes. Nothing visible happens and the prompt comes back:
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'
+   ```
+
+4. Paste the whole block below and press Enter. While you paste, PowerShell shows `>>` at the start of each line (it is waiting for the block to end at the `'@` line); that's expected. If the prompt still shows `>>` after the paste, press Enter once more. Copy it from the rendered page (GitHub or a Markdown preview): the `@'` and `'@` lines must start at the very beginning of the line, with no spaces before them.
+
+```powershell
+@'
+import postgres from "postgres";
+const sql = postgres(process.env.DATABASE_URL, { max: 1 });
+const [r] = await sql`select count(*)::int as n from approval_items where kind = 'email.send' and not (payload ? 'threading') and (thread_id is not null or parent_message_id is not null)`;
+console.log("Rows that would block migration 0011:", r.n);
+await sql.end();
+'@ | node --input-type=module
+```
+
+5. After a second or two you see `Rows that would block migration 0011: 0` and the prompt comes back. **If the number isn't 0, stop here**: don't run the migration, run step 6, close the window, and tell the developer the number (it's a count, no data).
+6. Remove the connection string from that PowerShell window again. Nothing visible happens:
+
+   ```powershell
+   Remove-Item Env:DATABASE_URL
+   ```
+
+7. **Migrate.** In the same window, run this one line, with the connection string between the single quotes:
+
+   ```powershell
+   $env:DATABASE_URL = '<the pooled connection string>'; npm run db:migrate; Remove-Item Env:DATABASE_URL
+   ```
+
+8. You see `drizzle-kit migrate` start, a few lines about the config file and the driver, then `[✓] migrations applied successfully!`, and the prompt comes back. The last part of the line (`Remove-Item Env:DATABASE_URL`) removes the connection string from that PowerShell window again; don't skip it.
+9. If you see an error instead (in step 5 or step 8), don't run it again and don't change anything in Neon: copy the error message (it contains no password) and tell the developer. A failed migration changes nothing: all of it runs in one transaction.
+10. Close the PowerShell window (type `exit` and press Enter, or close it). The window disappears; its history is gone with it.
+
+If you prefer the Neon SQL editor for the check in steps 3 to 6, this read-only query must return 0:
+
+```sql
+select count(*) from approval_items where kind = 'email.send' and not (payload ? 'threading') and (thread_id is not null or parent_message_id is not null);
+```
+
+#### Connection strings left in PowerShell's history by earlier migrations
+
+The migration steps in sections 15.1 to 19.1 (and section 20.1 before this note was added) didn't turn off PowerShell's history file, so PowerShell may have saved the line with the connection string (password included) in a plain text file in your Windows profile. To remove those copies:
+
+1. Open a new Windows PowerShell window and run this line:
+
+   ```powershell
+   notepad (Get-PSReadLineOption).HistorySavePath
+   ```
+
+   Notepad opens the history file: a long list of commands you've typed in PowerShell, oldest first.
+2. In Notepad, press **Ctrl+F**, search for `DATABASE_URL`, and delete each whole line that contains it. Search again until Notepad says it can't find it.
+3. Press **Ctrl+S** to save, close Notepad, then close the PowerShell window.
+4. Optional, extra safety: change the database password ("rotate" it). The old one then stops working wherever a copy of it survived (for example in a backup). If you do, the connection strings change: `DATABASE_URL` in Vercel must hold the new pooled one and Alex must be redeployed, or Alex stops working until it does. Ask the developer before doing this; the steps depend on how Neon is connected to Vercel, which the developer hasn't verified.
+
+The Git Bash commands in sections 2 to 19 have the same issue: Git Bash saves typed lines to `.bash_history` in your user folder when the window closes. Use the PowerShell steps instead, or ask the developer how to clean that file.
+
+### 20.2 After merging: live checks
+
+The automated tests use a fake Gmail, so these are the only checks against Gmail. Report the results in the pull request.
+
+1. **Restore after a message moved to Trash** (the main check):
+   1. Archive a conversation that has at least two messages, in Alex.
+   2. In Gmail (in a browser), open it and move **one** of its messages to Trash.
+   3. **Without waiting for a sync**, click **Restore** on it on Alex's **Dismissed** tab (or **Undo** if the notice is still there).
+   4. You should see "Restored. The conversation is back in the Inbox, in Gmail and in Alex. Messages from it that are now in Gmail's Trash or Spam, or were deleted, were left where they are." In Gmail the trashed message is **still in Trash**, and the rest of the conversation is back in the Inbox.
+2. **Every message in Trash**: archive another conversation in Alex, move all of its messages to Trash in Gmail, then click **Restore**. You should see "Every archived message in this conversation is now in Gmail's Trash or Spam, or was deleted, …", nothing comes back to the Gmail Inbox, and the conversation is no longer listed under **Dismissed**.
+3. **A normal Undo still works**: archive a conversation and click **Undo** right away. You see "Restored. The conversation is back in the Inbox (an archived one is back in the Gmail Inbox too)." and it's back in the Gmail Inbox.
+4. **A reply to a message in Trash**: open a conversation in Alex and click **Reply** (don't save yet). In Gmail, move the message you're replying to (the newest one) to Trash, wait for the next sync (up to 5 minutes), then click **Save for approval**. You should see "This thread or message is no longer available." and nothing is added to the queue.
+5. **Audit log** (Neon SQL editor, read-only):
+
+   ```sql
+   select created_at, action, detail from audit_log where action like 'thread.%' order by created_at desc limit 20;
+   ```
+
+   Step 1 shows `thread.unarchive_requested` with `skipped: 1`, then `thread.unarchived`; step 2 shows `thread.restored` with `messages: 0`. No subject, address or Gmail ID appears.
+
+If step 1 puts the trashed message back in the Inbox, or Restore shows "Alex couldn't check with Gmail …" every time, tell the developer; Archive itself is unchanged.

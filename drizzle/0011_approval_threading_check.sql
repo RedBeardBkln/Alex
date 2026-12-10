@@ -1,0 +1,2 @@
+ALTER TABLE "approval_items" DROP CONSTRAINT "approval_items_new_message_shape_chk";--> statement-breakpoint
+ALTER TABLE "approval_items" ADD CONSTRAINT "approval_items_new_message_shape_chk" CHECK ("approval_items"."kind" <> 'email.send' OR coalesce("approval_items"."payload"->'threading', 'null'::jsonb) <> 'null'::jsonb OR ("approval_items"."thread_id" IS NULL AND "approval_items"."parent_message_id" IS NULL));

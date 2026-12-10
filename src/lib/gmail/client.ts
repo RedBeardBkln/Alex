@@ -196,10 +196,11 @@ export function createGmailClient(getToken: TokenProvider, fetchImpl: FetchLike 
     schema: S | null,
     init: { method?: "GET" | "POST"; json?: unknown; timeoutMs?: number } = {},
   ): Promise<z.infer<S>> {
-    let res = await googleRequest(url, await getToken(), init, fetchImpl);
+    const token = await getToken();
+    let res = await googleRequest(url, token, init, fetchImpl);
     if (res.status === 401) {
       // The token may have been revoked or expired early: refresh once, then give up.
-      res = await googleRequest(url, await getToken({ forceRefresh: true }), init, fetchImpl);
+      res = await googleRequest(url, await getToken({ forceRefresh: true, rejected: token }), init, fetchImpl);
     }
     if (!res.ok) throw new GmailApiError(res.status, reasonOf(res.body), op);
     if (!schema) return undefined as z.infer<S>;

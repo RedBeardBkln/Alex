@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/db";
+import { guardedAction } from "@/lib/action-errors";
 import { approveAndSend } from "@/lib/approvals/execute";
 import { ForbiddenOriginError, isAllowedOrigin } from "@/lib/approvals/origin";
 import { reconcileApprovals } from "@/lib/approvals/reconcile";
@@ -29,6 +30,9 @@ import { requireUser } from "@/lib/session";
  * the Origin header, validates its input with zod and acts only on the user's own items. Only
  * `approveItem` can lead to a send, through approveAndSend (approve, claim, execute). Composing a
  * new message (Phase 2d) only creates a pending item, like a reply.
+ *
+ * H2a (B1): every service call that writes is wrapped by guardedAction (a failure is logged as
+ * {action, error, code} only and replaced by ActionError); redirects stay outside the wrapper.
  */
 
 const uuid = z.uuid();
@@ -101,7 +105,7 @@ async function proposeFromForm(user: { id: string }, formData: FormData) {
     });
   const includeQuote = input.includeQuote === "on";
   const { sendAs: choice, ...fields } = input;
-  const result = await proposeReply(db(), { ...fields, userId: user.id, includeQuote, ...chosen(choice) });
+  const result = await guardedAction("proposeReply", () => proposeReply(db(), { ...fields, userId: user.id, includeQuote, ...chosen(choice) }));
   return { input, includeQuote, result };
 }
 
@@ -167,15 +171,17 @@ export async function proposeNewMessageFormAction(prev: ComposeFormState, formDa
   const refuse = (error: string, invalid: string[] = []): ComposeFormState => ({ seq: (prev?.seq ?? 0) + 1, error, invalid, values: { ...typed, ...chosen(choice) } });
   // No account picked (there is no default): refused before anything else.
   if (!uuid.safeParse(input.accountId).success) return refuse("no_account");
-  const result = await proposeNewMessage(db(), {
-    userId: user.id,
-    accountId: input.accountId,
-    to: input.to,
-    cc: input.cc,
-    subject: input.subject,
-    bodyText: input.bodyText,
-    ...chosen(choice),
-  });
+  const result = await guardedAction("proposeNewMessage", () =>
+    proposeNewMessage(db(), {
+      userId: user.id,
+      accountId: input.accountId,
+      to: input.to,
+      cc: input.cc,
+      subject: input.subject,
+      bodyText: input.bodyText,
+      ...chosen(choice),
+    }),
+  );
   if (!result.ok) return refuse(result.error, result.invalid ?? []);
   revalidatePath("/queue");
   redirect(itemPath(result.itemId));
@@ -205,7 +211,7 @@ export async function editItemAction(formData: FormData) {
       sendAs: field(formData, "sendAs"),
     });
   const { sendAs: choice, ...fields } = input;
-  const result = await editItem(db(), { ...fields, userId: user.id, includeQuote: input.includeQuote === "on", ...chosen(choice) });
+  const result = await guardedAction("editItem", () => editItem(db(), { ...fields, userId: user.id, includeQuote: input.includeQuote === "on", ...chosen(choice) }));
   revalidatePath("/queue");
   if (!result.ok) redirect(result.error === "stale" || result.error === "not_found" ? itemPath(input.itemId, "stale") : `${itemPath(input.itemId)}?edit=1&error=${result.error}`);
   redirect(itemPath(input.itemId, "edited"));
@@ -238,18 +244,20 @@ export async function approveItemAction(formData: FormData) {
     .array(z.string().max(MAX_CONFIRMED_RECIPIENT_CHARS))
     .max(MAX_CONFIRMED_RECIPIENTS)
     .parse(formData.getAll("confirmRecipient").filter((v): v is string => typeof v === "string"));
-  const result = await approveAndSend(approvalExecutorDeps(), {
-    userId: user.id,
-    itemId: input.itemId,
-    revision: input.revision,
-    contentHash: input.contentHash,
-    ackThreadChange: input.ackThreadChange === "on",
-    shownThreadChangedAt: input.shownThreadChangedAt === "" ? null : Number(input.shownThreadChangedAt),
-    shownNewer: input.shownNewer,
-    messageIdHost: messageIdHost(),
-    confirmedRecipients,
-    newRecipientLimit: newRecipientLimit(),
-  });
+  const result = await guardedAction("approveItem", () =>
+    approveAndSend(approvalExecutorDeps(), {
+      userId: user.id,
+      itemId: input.itemId,
+      revision: input.revision,
+      contentHash: input.contentHash,
+      ackThreadChange: input.ackThreadChange === "on",
+      shownThreadChangedAt: input.shownThreadChangedAt === "" ? null : Number(input.shownThreadChangedAt),
+      shownNewer: input.shownNewer,
+      messageIdHost: messageIdHost(),
+      confirmedRecipients,
+      newRecipientLimit: newRecipientLimit(),
+    }),
+  );
   revalidatePath("/queue");
   let notice: string;
   if (result.kind === "executed") notice = approveOutcomeNotice(result.outcome);
@@ -261,7 +269,7 @@ export async function approveItemAction(formData: FormData) {
 async function simpleAction(formData: FormData, run: (userId: string, itemId: string) => Promise<boolean>, okNotice: string) {
   const user = await guard();
   const itemId = uuid.parse(field(formData, "itemId"));
-  const ok = await run(user.id, itemId);
+  const ok = await guardedAction(okNotice, () => run(user.id, itemId));
   revalidatePath("/queue");
   redirect(itemPath(itemId, ok ? okNotice : "stale"));
 }
@@ -281,7 +289,7 @@ export async function markNotSentAction(formData: FormData) {
 export async function recheckItemAction(formData: FormData) {
   const user = await guard();
   const itemId = uuid.parse(field(formData, "itemId"));
-  const r = await reconcileApprovals(approvalReconcileDeps(), { userId: user.id, itemId });
+  const r = await guardedAction("recheckItem", () => reconcileApprovals(approvalReconcileDeps(), { userId: user.id, itemId }));
   revalidatePath("/queue");
   redirect(itemPath(itemId, r.found > 0 ? "found" : r.errors > 0 ? "check_failed" : "not_found_yet"));
 }

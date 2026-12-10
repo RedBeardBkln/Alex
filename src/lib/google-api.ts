@@ -12,19 +12,55 @@ export async function googleAccessToken(account: ConnectedAccount): Promise<stri
   });
 }
 
-export type TokenProvider = (opts?: { forceRefresh?: boolean }) => Promise<string>;
+/**
+ * `forceRefresh` asks for a token refreshed at Google even if it looks unexpired (after a 401).
+ * `rejected` is the token that got the 401: if the provider already holds a different one (another
+ * caller refreshed meanwhile), that one is returned instead of refreshing again.
+ */
+export type TokenProvider = (opts?: { forceRefresh?: boolean; rejected?: string }) => Promise<string>;
 
 /**
- * Access-token source for a long run of API calls on one account. The token is cached in memory;
- * `forceRefresh` (used after a 401) refreshes it at Google even if it looks unexpired. A rejected
- * refresh token marks the account `reauth_required` and throws ReauthRequiredError.
+ * Access-token source for a run of API calls on one account (a sync run, a send, one Undo/Restore
+ * click). The token is cached in memory. Single-flight (H2a, plan v1.1 A.3): concurrent callers
+ * share one in-flight token fetch, so parallel requests with an expired token cause one refresh,
+ * and parallel 401s on the same token cause one forced refresh. A later 401 on a newer token still
+ * forces a new refresh. A rejected refresh token marks the account `reauth_required` and throws
+ * ReauthRequiredError (to every caller sharing that fetch).
  */
 export function googleTokenProvider(account: ConnectedAccount): TokenProvider {
   let cached: string | null = null;
+  let inflight: { forced: boolean; promise: Promise<string> } | null = null;
+
+  const start = (forced: boolean): Promise<string> => {
+    const entry: { forced: boolean; promise: Promise<string> } = { forced, promise: Promise.resolve("") };
+    entry.promise = (async () => {
+      try {
+        const token = await googleAccessToken(forced ? { ...account, accessTokenExpiresAt: null } : account);
+        cached = token;
+        return token;
+      } finally {
+        if (inflight === entry) inflight = null;
+      }
+    })();
+    inflight = entry;
+    return entry.promise;
+  };
+
   return async (opts = {}) => {
-    if (cached && !opts.forceRefresh) return cached;
-    cached = await googleAccessToken(opts.forceRefresh ? { ...account, accessTokenExpiresAt: null } : account);
-    return cached;
+    if (!opts.forceRefresh) {
+      if (cached) return cached;
+      return inflight ? inflight.promise : start(false);
+    }
+    for (;;) {
+      if (inflight?.forced) return inflight.promise;
+      if (inflight) {
+        // A plain fetch is running; its token may already be newer than the rejected one.
+        await inflight.promise.catch(() => undefined);
+        continue;
+      }
+      if (opts.rejected !== undefined && cached !== null && cached !== opts.rejected) return cached;
+      return start(true);
+    }
   };
 }
 
