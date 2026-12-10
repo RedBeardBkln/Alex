@@ -135,17 +135,54 @@ export class ReauthRequiredError extends Error {
   }
 }
 
+/**
+ * The Google token refresh didn't answer within the timeout (H2a, B11). Content-free: not
+ * `invalid_grant`, so the account is NOT marked for reconnect; callers treat it as any other
+ * failed refresh (a sync stage records a failure and the next run tries again).
+ */
+export class TokenRefreshTimeoutError extends Error {
+  constructor() {
+    super("Google token refresh timed out");
+    this.name = "TokenRefreshTimeoutError";
+  }
+}
+
+/** Default bound on one token refresh, in ms (the same 30 s as one Google API request). */
+export const TOKEN_REFRESH_TIMEOUT_MS = 30_000;
+
+/**
+ * Races `work` against a timer. arctic's refreshAccessToken takes no AbortSignal, so the request
+ * itself keeps running until undici gives up; its late result (an access token that is discarded)
+ * or late rejection is swallowed by the `.catch` attached before the race, so it can never become
+ * an unhandled rejection. The timer is cleared when `work` settles first.
+ */
+async function withRefreshTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+  work.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TokenRefreshTimeoutError()), timeoutMs);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const EXPIRY_SKEW_MS = 60_000;
 
 /**
  * Returns a usable access token, refreshing it when it expires within a minute.
- * If the refresh token is missing or rejected, the account is marked `reauth_required`.
+ * If the refresh token is missing or rejected, the account is marked `reauth_required`. The
+ * refresh is bounded by `opts.timeoutMs` (default TOKEN_REFRESH_TIMEOUT_MS): past it, this throws
+ * TokenRefreshTimeoutError and leaves the account's status unchanged.
  */
 export async function getAccessToken(
   database: Database,
   account: ConnectedAccount,
   key: string,
   refresher: Refresher,
+  opts: { timeoutMs?: number } = {},
 ): Promise<string> {
   if (
     account.accessTokenEnc &&
@@ -167,8 +204,12 @@ export async function getAccessToken(
 
   let refreshed: { accessToken: string; accessTokenExpiresAt: Date };
   try {
-    refreshed = await refresher(decrypt(account.refreshTokenEnc, key));
+    refreshed = await withRefreshTimeout(
+      Promise.resolve().then(() => refresher(decrypt(account.refreshTokenEnc!, key))),
+      opts.timeoutMs ?? TOKEN_REFRESH_TIMEOUT_MS,
+    );
   } catch (err) {
+    if (err instanceof TokenRefreshTimeoutError) throw err;
     // Google answers an expired or revoked refresh token with invalid_grant.
     const message = err instanceof Error ? err.message : String(err);
     if (/invalid_grant/i.test(message) || (err as { code?: string })?.code === "invalid_grant") {

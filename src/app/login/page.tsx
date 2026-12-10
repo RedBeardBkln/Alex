@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/session";
+import { noticeText } from "@/lib/notice-text";
 
 const ERRORS: Record<string, string> = {
   not_allowed: "That Google account isn't allowed to sign in to Alex.",
@@ -11,13 +12,14 @@ const ERRORS: Record<string, string> = {
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if (await currentUser()) redirect("/");
   const { error } = await searchParams;
+  const errorText = noticeText(ERRORS, error);
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-4">
       <h1 className="text-3xl font-semibold">Alex</h1>
       <p className="mt-1 text-[var(--muted)]">Your executive assistant.</p>
-      {error && ERRORS[error] && (
+      {errorText && (
         <p role="alert" className="mt-6 rounded-md border border-[var(--border)] bg-[var(--warn-bg)] px-3 py-2 text-sm">
-          {ERRORS[error]}
+          {errorText}
         </p>
       )}
       <a

@@ -75,6 +75,7 @@ vi.mock("@/lib/gmail/watch-stop", () => ({ stopWatchBeforeDisconnect: async () =
 vi.mock("@/lib/gmail/runtime", () => ({ gmailClientFor: () => ({}) }));
 
 const aiActions = await import("@/app/(app)/inbox/[threadId]/ai-actions");
+const { ActionError, ACTION_ERROR_MESSAGE } = await import("@/lib/action-errors");
 const queueActions = await import("@/app/(app)/queue/actions");
 const appActions = await import("@/app/(app)/actions");
 
@@ -133,29 +134,52 @@ describe("SF2: the approve action's shownNewer (AC-SF2-4)", () => {
 });
 
 describe("Security N3: a failed Disconnect is audited and still fails", () => {
-  it("audits account.disconnect_failed {code} (no address) and rethrows the original error", async () => {
+  // H2a (B1, AC3): the failure is still audited first, but the raw error is no longer rethrown: a
+  // content-free ActionError (fixed message, no cause) is thrown instead.
+  it("audits account.disconnect_failed {code} (no address) and throws a content-free ActionError", async () => {
     const err = Object.assign(new Error("Failed query: delete <work@example.test>"), { cause: { code: "40P01" } });
     state.deleteError = err;
-    await expect(appActions.disconnect(form({ accountId: ACCOUNT }))).rejects.toBe(err);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const thrown = await appActions.disconnect(form({ accountId: ACCOUNT })).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(thrown).toBeInstanceOf(ActionError);
+      expect(thrown).not.toBe(err);
+      expect((thrown as Error).message).toBe(ACTION_ERROR_MESSAGE);
+      expect((thrown as Error).cause).toBeUndefined();
+      expect(spy.mock.calls).toEqual([["server action failed", { action: "disconnect", error: "Error", code: "40P01" }]]);
+    } finally {
+      spy.mockRestore();
+    }
     expect(state.audits).toEqual([{ userId: state.user!.id, accountId: ACCOUNT, action: "account.disconnect_failed", detail: { code: "40P01" } }]);
     expect(JSON.stringify(state.audits)).not.toMatch(/example\.test/);
   });
 
   it("an error without a SQLSTATE is audited by class name", async () => {
     state.deleteError = new TypeError("boom <work@example.test>");
-    await expect(appActions.disconnect(form({ accountId: ACCOUNT }))).rejects.toBeInstanceOf(TypeError);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(appActions.disconnect(form({ accountId: ACCOUNT }))).rejects.toBeInstanceOf(ActionError);
+    } finally {
+      spy.mockRestore();
+    }
     expect(state.audits).toEqual([{ userId: state.user!.id, accountId: ACCOUNT, action: "account.disconnect_failed", detail: { code: "TypeError" } }]);
   });
 
-  it("if that audit fails too, it is only logged (ids and codes), and the original error is still thrown", async () => {
+  it("if that audit fails too, it is only logged (ids and codes), and an ActionError is still thrown", async () => {
     const logs: unknown[][] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void logs.push(a));
     try {
       const err = Object.assign(new Error("x"), { cause: { code: "40P01" } });
       state.deleteError = err;
       state.auditFails = true;
-      await expect(appActions.disconnect(form({ accountId: ACCOUNT }))).rejects.toBe(err);
-      expect(logs).toEqual([["disconnect failure audit failed", { accountId: ACCOUNT, error: "Error", code: "08006" }]]);
+      await expect(appActions.disconnect(form({ accountId: ACCOUNT }))).rejects.toBeInstanceOf(ActionError);
+      expect(logs).toEqual([
+        ["server action failed", { action: "disconnect", error: "Error", code: "40P01" }],
+        ["disconnect failure audit failed", { accountId: ACCOUNT, error: "Error", code: "08006" }],
+      ]);
     } finally {
       spy.mockRestore();
     }

@@ -153,7 +153,7 @@ describe("modifyInboxLabel (plan §4.2, §10.1)", () => {
     const t = tokens("old", "new");
     expect(await modifyInboxLabel(t.get, { ids: ["a1"], change: "archive" }, f)).toEqual({ kind: "ok" });
     expect(seen).toHaveLength(2);
-    expect(t.calls).toEqual([undefined, { forceRefresh: true }]);
+    expect(t.calls).toEqual([undefined, { forceRefresh: true, rejected: "old" }]);
     expect((seen[1]!.init.headers as Record<string, string>).Authorization).toBe("Bearer new");
   });
 

@@ -209,9 +209,10 @@ describe("N6 and N3", () => {
     expect(src("lib", "approvals", "recheck.ts")).toContain('import { errorName, sqlState } from "@/lib/pg-errors";');
   });
 
-  it("a failed Disconnect is audited with a code only and rethrown", () => {
+  it("a failed Disconnect is audited with a code only and rethrown (H2a: as a content-free ActionError)", () => {
     const actions = src("app", "(app)", "actions.ts");
     expect(actions).toContain('action: "account.disconnect_failed", detail: { code: sqlState(err) ?? errorName(err) }');
-    expect(actions).toMatch(/account\.disconnect_failed[\s\S]*?\n {4}throw err;\n/);
+    expect(actions).toMatch(/account\.disconnect_failed[\s\S]*?\n {4}throw new ActionError\(\);\n/);
+    expect(actions).not.toMatch(/\bthrow err;/);
   });
 });

@@ -140,8 +140,9 @@ export type ReplyContext = {
 
 /**
  * The thread (the user's), its receiving account (the only account a reply can be sent from) and
- * the message being replied to: `parentMessageId` if it is in the thread, otherwise the newest
- * message not in Trash or Spam.
+ * the message being replied to: `parentMessageId` if it is in the thread and not in Trash or Spam,
+ * otherwise (no id given) the newest message not in Trash or Spam. H2a (B18): a given parent that is
+ * in Trash or Spam is refused like one that isn't in the thread (null, which callers map to not_found).
  */
 export async function replyContext(ex: Executor, userId: string, threadId: string, parentMessageId?: string): Promise<ReplyContext | null> {
   const [head] = await ex
@@ -158,7 +159,7 @@ export async function replyContext(ex: Executor, userId: string, threadId: strin
     .where(and(eq(mailMessages.threadId, threadId), eq(mailMessages.userId, userId)))
     .orderBy(desc(mailMessages.internalDate), desc(mailMessages.id));
   const visible = messages.filter((m) => !m.labelIds.includes("TRASH") && !m.labelIds.includes("SPAM"));
-  const parent = parentMessageId ? messages.find((m) => m.id === parentMessageId) : visible[0];
+  const parent = parentMessageId ? visible.find((m) => m.id === parentMessageId) : visible[0];
   if (!parent) return null;
   return { thread: head.thread, account: head.account, parent, aliasAddress: head.aliasAddress ?? null };
 }
@@ -796,6 +797,19 @@ export async function approveItem(
     // was cascaded with it: stale, as the UPDATE below would find, but without first writing a
     // new_recipient_limit audit row whose account FK would fail.
     if (item.accountId && !(await lockAccountForWrite(tx, item.accountId))) return { kind: "stale" as const, status: item.status };
+    // H2a (A7): re-read the item now that the transaction holds the account lock. If it was closed or
+    // edited after the read above, stop here as the final UPDATE would, before the assistant check,
+    // the digest, the advisory lock, the seen and cap queries and any new_recipient_limit audit. A
+    // plain read, not a row lock (lock order and the Q6 rule stay as they are): it narrows the window;
+    // the conditional UPDATE below is still the real guard.
+    const [fresh] = await tx
+      .select({ status: approvalItems.status, revision: approvalItems.revision, contentHash: approvalItems.contentHash })
+      .from(approvalItems)
+      .where(and(eq(approvalItems.id, item.id), eq(approvalItems.userId, input.userId)))
+      .limit(1);
+    if (!fresh || !OPEN.includes(fresh.status) || fresh.revision !== input.revision || fresh.contentHash !== input.contentHash) {
+      return { kind: "stale" as const, status: fresh?.status ?? item.status };
+    }
     // Send-as-assistant (plan §4.5): the same availability and address check as the executor, after
     // the lock (no Google call here; the executor checks Gmail right before sending).
     if (payload.sender && !(item.accountId && matchesSender(await assistantFor(tx, input.userId, item.accountId), payload.sender.address))) {
@@ -850,9 +864,9 @@ export async function approveItem(
       )
       .returning({ id: approvalItems.id });
     if (!row) {
-      const now = await getOwnItem(tx, input.userId, item.id);
-      const sameContent = now && OPEN.includes(now.status) && now.revision === input.revision && now.contentHash === input.contentHash;
-      return sameContent ? { kind: "blocked" as const, reason: "ack_required" as const } : { kind: "stale" as const, status: now?.status ?? item.status };
+      const current = await getOwnItem(tx, input.userId, item.id);
+      const sameContent = current && OPEN.includes(current.status) && current.revision === input.revision && current.contentHash === input.contentHash;
+      return sameContent ? { kind: "blocked" as const, reason: "ack_required" as const } : { kind: "stale" as const, status: current?.status ?? item.status };
     }
     // Round 2, D1: the charge survives account disconnects. Always written (also when n = 0), so a
     // re-approval replaces an earlier approval's charge instead of reviving it.
@@ -1170,11 +1184,11 @@ export type ItemView = {
   newerCount: number;
   /** SF2: newerDigest of those messages, sent back by the approve form as `shownNewer`. */
   newerDigest: string;
-  /** Phase 2d: the shown recipients (lowercased) that are first-time recipients right now (owner Q3, Q4). */
+  /** Phase 2d: the shown recipients (lowercased) that are first-time recipients right now (owner Q3, Q4). H2a: [] for a closed item (not computed). */
   firstTime: string[];
   /** Phase 2d, owner Q7: the Unicode form of each shown recipient's punycode domain, keyed by the address as shown. */
   idn: Record<string, string>;
-  /** Phase 2d: today's first-time-recipient cap (UTC day). */
+  /** Phase 2d: today's first-time-recipient cap (UTC day). H2a: for a closed item usedToday is 0 (not read; the page doesn't show it). */
   cap: { limit: number; usedToday: number; remaining: number };
   /** Phase 2d: the stored thread of a sent new message (found by the Gmail thread id in the result), once synced. */
   sentThread: { id: string; subject: string | null; messageCount: number } | null;
@@ -1362,15 +1376,18 @@ export async function getItemView(
   const newer = await newerMessageIds(ex, item);
 
   // Phase 2d: first-time markers, IDN display, the cap, and the sent new message's thread.
+  // H2a (A11): the page shows first-time markers and the cap only for an open item (pending or
+  // failed), so the seen and cap queries run only then; a closed item gets [] and usedToday 0.
   const isNew = isNewMessage(shown);
-  const firstTime = await firstTimeRecipients(ex, userId, shown, replyParentOf(item));
+  const open = OPEN.includes(item.status);
+  const firstTime = open ? await firstTimeRecipients(ex, userId, shown, replyParentOf(item)) : [];
   const idn: Record<string, string> = {};
   for (const a of [...shown.to, ...shown.cc]) {
     const u = idnDisplay(a);
     if (u !== null) idn[a] = u;
   }
   const limit = opts.newRecipientLimit ?? newRecipientLimit();
-  const usedToday = await newRecipientsUsedToday(ex, userId, utcDayStart(opts.now ?? new Date()));
+  const usedToday = open ? await newRecipientsUsedToday(ex, userId, utcDayStart(opts.now ?? new Date())) : 0;
   const sentGmailThreadId = (item.result as { gmailThreadId?: unknown } | null)?.gmailThreadId;
   const sentThread =
     isNew && item.accountId && typeof sentGmailThreadId === "string"

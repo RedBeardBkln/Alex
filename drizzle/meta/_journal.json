@@ -78,6 +78,13 @@
       "when": 1796571761859,
       "tag": "0010_inbox_dismissals",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796922203535,
+      "tag": "0011_approval_threading_check",
+      "breakpoints": true
     }
   ]
 }

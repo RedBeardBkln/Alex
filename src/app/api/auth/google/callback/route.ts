@@ -4,9 +4,10 @@ import { db, schema } from "@/db";
 import { audit } from "@/lib/audit";
 import { loginDeniedDetail, loginDetail } from "@/lib/audit-details";
 import { env } from "@/lib/env";
-import { googleClient, identityFromTokens, isAllowedEmail } from "@/lib/google";
+import { googleClient, identityFromTokens, isAllowedEmail, oauthErrorCode } from "@/lib/google";
 import { redirectTo } from "@/lib/http";
 import { finishOAuth } from "@/lib/oauth-state";
+import { errorName } from "@/lib/pg-errors";
 import { createSession } from "@/lib/session";
 
 export async function GET(request: NextRequest) {
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest) {
     const tokens = await googleClient("login").validateAuthorizationCode(code, pending.codeVerifier);
     identity = identityFromTokens(tokens);
   } catch (err) {
-    console.error("Login token exchange failed", err);
+    console.error("Login token exchange failed", { error: errorName(err), code: oauthErrorCode(err) });
     return redirectTo("/login", { error: "google" });
   }
 

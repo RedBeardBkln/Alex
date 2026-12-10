@@ -100,7 +100,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           for each conversation the owner dismisses or archives in Alex: which of the two, when, and, for an archived
-          conversation, the Gmail IDs of the messages Alex took out of the Inbox (so that Undo puts back exactly
+          conversation, the Gmail IDs of the messages Alex took out of the Inbox (so that Undo puts back only
           those);
         </li>
         <li>

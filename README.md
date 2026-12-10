@@ -22,7 +22,9 @@ Alex is a personal executive assistant. It connects several Google accounts (per
 | QR2 | Suggested replies: on a conversation, "Suggest replies" asks Haiku 5.5 for up to 3 short replies (no links, addresses or long numbers); one click saves the one you pick for your approval ([SETUP §17](docs/SETUP.md)) | Done |
 | Send as assistant | On an account where you turn it on, every reply, AI draft, suggestion and new email can be sent as your assistant (a Gmail "Send mail as" alias, checked with Gmail before every send) with the assistant's own signature, and AI text in the assistant's voice; quick replies stay yours ([SETUP §18](docs/SETUP.md)) | Done |
 | Dismiss and Archive | On the Inbox and on a conversation: Dismiss hides it in Alex only; Archive also archives it in Gmail (your click is the approval; audited; Undo puts it back). A new incoming message brings either back, and a Dismissed tab lists both with Restore ([SETUP §19](docs/SETUP.md)) | Done |
-| H2 | AI and approval hardening, and older nits | Planned |
+| H2a | Approval-path hardening: content-free Server Action errors, Origin checks on the Accounts page, a timeout on Google token refresh, replies refused to a message in Trash or Spam, a re-check inside approve, and Undo/Restore that asks Gmail first and leaves messages now in Trash or Spam where they are ([SETUP §20](docs/SETUP.md)) | Done |
+| H2b | AI-layer hardening: AI cost on retries and timeouts, what the AI sees, hidden characters, links in summaries, and warning nits | Planned |
+| H2c | Send-as, sync, performance, docs and dev nits | Planned |
 | C1 | Calendar, read side (formerly Phase 3): free/busy across accounts, agenda, pending invites, finding slots, proposing times in a reply | Planned |
 | C2 | Calendar, write side: creating events with invites and answering invites, only through the approval queue | Planned |
 | D | Delegation assistant: a typed request runs a Claude tool-use loop over Alex's data | Planned |

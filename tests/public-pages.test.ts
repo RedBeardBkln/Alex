@@ -237,7 +237,7 @@ describe("public pages render static content with no session or database", () =>
     const t = text.privacy!;
     // QR1 and then QR2 (quick-replies 01a Rounds 2, 3 and 4) moved the date on. Send-as-assistant (plan §10.1, owner Q6 a)
     // changed three of the sentences below ("as the owner", "their sender,", "and assistant settings").
-    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    expect(site.LAST_UPDATED).toBe("2026-12-10"); // H2a: the Q5 "only those" change
     expect(t).toContain(
       "reads the signature set in Gmail's settings for each connected address (every 5 minutes) and adds a plain-text copy of it to every email Alex sends as the owner: its text, with link addresses written out, but no images or formatting;",
     );
@@ -251,7 +251,7 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy has the owner-approved quick-reply templates bullet (quick-replies QR1, A.9, Round 2)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    expect(site.LAST_UPDATED).toBe("2026-12-10"); // H2a: the Q5 "only those" change
     expect(t).toContain(
       "quick-reply templates the owner writes (a title and the reply text). They aren't tied to a connected account, so disconnecting an account doesn't delete them; they stay until the owner deletes them;",
     );
@@ -272,7 +272,7 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy and /about have the owner-approved send-as-assistant text (send-as-assistant plan §10.1, owner Q6 a)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    expect(site.LAST_UPDATED).toBe("2026-12-10"); // H2a: the Q5 "only those" change
     expect(t).toContain(
       'if the owner sets up an assistant address for an account, checks that Gmail lists that address as a verified "Send mail as" address of the account: when the owner saves or re-checks it, and again just before sending each email from it;',
     );
@@ -296,8 +296,8 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy and /about have the owner-approved Dismiss and Archive text (inbox-dismiss-archive plan §11 / v1.1 A.3, owner Q7 a)", () => {
     const t = text.privacy!;
-    // Applied on 2026-12-06, the same day as send-as-assistant, so the date is unchanged.
-    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    // Applied on 2026-12-06 (same day as send-as-assistant); H2a (2026-12-10) changed "exactly those" to "only those".
+    expect(site.LAST_UPDATED).toBe("2026-12-10"); // H2a: the Q5 "only those" change
     expect(t).toContain("sends an email only after the owner approves it in Alex's approval queue;");
     expect(t).toContain(
       "archives a conversation in Gmail (takes it out of the Inbox) only when the owner clicks Archive on it in Alex, and puts it back in the Inbox only when the owner clicks Undo or Restore.",
@@ -307,8 +307,9 @@ describe("public pages render static content with no session or database", () =>
     );
     expect(t).not.toContain("doesn't change labels, archive, delete or mark anything as read in Gmail");
     expect(t).toContain(
-      "for each conversation the owner dismisses or archives in Alex: which of the two, when, and, for an archived conversation, the Gmail IDs of the messages Alex took out of the Inbox (so that Undo puts back exactly those);",
+      "for each conversation the owner dismisses or archives in Alex: which of the two, when, and, for an archived conversation, the Gmail IDs of the messages Alex took out of the Inbox (so that Undo puts back only those);",
     );
+    expect(t).not.toContain("so that Undo puts back exactly those");
     expect(t).toContain(
       "to Google, to send an email the owner approved, or to archive a conversation or put it back in the Inbox when the owner clicks Archive, Undo or Restore;",
     );
@@ -322,7 +323,7 @@ describe("public pages render static content with no session or database", () =>
 
   it("/privacy has the owner-approved suggested-replies text (quick-replies QR2, B.10, Round 3; Round 4 SF1 wording)", () => {
     const t = text.privacy!;
-    expect(site.LAST_UPDATED).toBe("2026-12-06");
+    expect(site.LAST_UPDATED).toBe("2026-12-10"); // H2a: the Q5 "only those" change
     expect(t).toContain(
       "AI results: each message's category and a summary of up to 200 characters, and the latest suggested replies for a conversation where the owner asked for them;",
     );

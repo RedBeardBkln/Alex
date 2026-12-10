@@ -77,7 +77,7 @@ export async function modifyInboxLabel(
     if (status >= 200 && status < 300) return { kind: "ok" };
     if (status === 401 && attempt === 0) {
       try {
-        token = await getToken({ forceRefresh: true });
+        token = await getToken({ forceRefresh: true, rejected: token });
       } catch (err) {
         return { kind: "failed", code: tokenCode(err) };
       }

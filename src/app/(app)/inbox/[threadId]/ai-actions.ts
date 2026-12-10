@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { guardedAction } from "@/lib/action-errors";
 import { guardedWrite } from "@/lib/tasks/errors";
 import { requireActionUser } from "../../action-guard";
 
@@ -40,7 +41,10 @@ export async function draftReplyAction(formData: FormData) {
     })
     .parse({ threadId: field(formData, "threadId"), mode: field(formData, "mode"), instruction: field(formData, "instruction"), sendAs: field(formData, "sendAs") });
   const { draftReplyNow } = await import("@/lib/ai/runtime");
-  const result = await draftReplyNow({ userId: user.id, threadId: input.threadId, mode: input.mode, instruction: input.instruction || null, ...chosen(input.sendAs) });
+  // H2a (B1): the draft call writes (ledger, approval item); a failure is logged content-free.
+  const result = await guardedAction("draftReply", () =>
+    draftReplyNow({ userId: user.id, threadId: input.threadId, mode: input.mode, instruction: input.instruction || null, ...chosen(input.sendAs) }),
+  );
   // O2 (owner Q7): the thread page 404s once its account is disconnected, so both answers go to the
   // Inbox with a fixed notice (since O1, not_found also means the thread or its account is gone).
   if (!result.ok && (result.code === "account_disconnected" || result.code === "not_found")) redirect(ACCOUNT_DISCONNECTED_NOTICE);
@@ -53,7 +57,7 @@ export async function triageThreadAction(formData: FormData) {
   const user = await requireActionUser();
   const threadId = uuid.parse(field(formData, "threadId"));
   const { triageThreadOnDemand } = await import("@/lib/ai/runtime");
-  const outcome = await triageThreadOnDemand(user.id, threadId);
+  const outcome = await guardedAction("triageThread", () => triageThreadOnDemand(user.id, threadId));
   if (outcome === "account_disconnected") redirect(ACCOUNT_DISCONNECTED_NOTICE);
   revalidatePath(`/inbox/${threadId}`);
   redirect(`/inbox/${threadId}?ai_triage=${outcome}#ai`);
